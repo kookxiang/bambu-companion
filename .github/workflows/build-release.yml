@@ -1,0 +1,305 @@
+name: Build macOS release
+
+run-name: >-
+  Build ${{ github.ref_type == 'tag' && github.ref_name || inputs.version || github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version used in the artifact name (defaults to the Xcode project version)
+        required: false
+        type: string
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build universal macOS app
+    runs-on: macos-15
+    env:
+      APPLE_SIGNING_IDENTITY: "Developer ID Application: Xiang Liu (84GS944T65)"
+      APPLE_TEAM_ID: "84GS944T65"
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${INPUT_VERSION:-}" ]]; then
+            version="${INPUT_VERSION#v}"
+          else
+            version="$({
+              awk -F ' = ' '/MARKETING_VERSION =/ {
+                gsub(/;/, "", $2)
+                print $2
+                exit
+              }' BambuCompanion.xcodeproj/project.pbxproj
+            })"
+          fi
+
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Version must use the X.Y.Z format; received: ${version}" >&2
+            exit 1
+          fi
+
+          echo "value=${version}" >> "${GITHUB_OUTPUT}"
+          echo "archive_name=BambuCompanion-${version}-macOS.zip" >> "${GITHUB_OUTPUT}"
+
+      - name: Run tests
+        run: |
+          set -euo pipefail
+
+          xcodebuild test \
+            -project BambuCompanion.xcodeproj \
+            -scheme BambuCompanion \
+            -configuration Debug \
+            -destination "platform=macOS" \
+            -derivedDataPath "${RUNNER_TEMP}/DerivedData" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM=
+
+      - name: Import Developer ID certificate
+        uses: apple-actions/import-codesign-certs@5142e029c445c10ffc7149d172e540235a065466 # v7.0.0
+        with:
+          p12-file-base64: ${{ secrets.APPLE_DEVELOPER_CERTIFICATE_P12_BASE64 }}
+          p12-password: ${{ secrets.APPLE_DEVELOPER_CERTIFICATE_PASSWORD }}
+
+      - name: Archive app
+        env:
+          MARKETING_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+
+          xcodebuild archive \
+            -project BambuCompanion.xcodeproj \
+            -scheme BambuCompanion \
+            -configuration Release \
+            -destination "generic/platform=macOS" \
+            -archivePath "${RUNNER_TEMP}/BambuCompanion.xcarchive" \
+            -derivedDataPath "${RUNNER_TEMP}/DerivedData" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="${APPLE_SIGNING_IDENTITY}" \
+            DEVELOPMENT_TEAM="${APPLE_TEAM_ID}" \
+            MARKETING_VERSION="${MARKETING_VERSION}" \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
+
+      - name: Sign and package app for notarization
+        id: signed
+        env:
+          ARCHIVE_NAME: ${{ steps.version.outputs.archive_name }}
+        run: |
+          set -euo pipefail
+
+          app_path="${RUNNER_TEMP}/BambuCompanion.xcarchive/Products/Applications/Bambu Companion.app"
+          sparkle_framework="${app_path}/Contents/Frameworks/Sparkle.framework"
+          sparkle_version="${sparkle_framework}/Versions/B"
+          signing_arguments=(
+            --force
+            --sign "${APPLE_SIGNING_IDENTITY}"
+            --options runtime
+            --timestamp
+          )
+
+          test -d "${app_path}"
+
+          # Sparkle's binary distribution contains ad-hoc signed helpers. Sign
+          # them inside-out as documented by Sparkle. Downloader is the only
+          # helper whose existing entitlements must be preserved.
+          codesign "${signing_arguments[@]}" \
+            "${sparkle_version}/XPCServices/Installer.xpc"
+          codesign "${signing_arguments[@]}" \
+            --preserve-metadata=entitlements \
+            "${sparkle_version}/XPCServices/Downloader.xpc"
+          codesign "${signing_arguments[@]}" \
+            "${sparkle_version}/Autoupdate"
+          codesign "${signing_arguments[@]}" \
+            "${sparkle_version}/Updater.app"
+          codesign "${signing_arguments[@]}" "${sparkle_framework}"
+          codesign "${signing_arguments[@]}" \
+            --preserve-metadata=entitlements \
+            "${app_path}"
+
+          codesign --verify --deep --strict --verbose=2 "${app_path}"
+
+          signing_targets=(
+            "${sparkle_version}/XPCServices/Installer.xpc"
+            "${sparkle_version}/XPCServices/Downloader.xpc"
+            "${sparkle_version}/Autoupdate"
+            "${sparkle_version}/Updater.app"
+            "${sparkle_framework}"
+            "${app_path}"
+          )
+          for signing_target in "${signing_targets[@]}"; do
+            signing_details="$(codesign -dvvv "${signing_target}" 2>&1)"
+            authority="$(sed -n '/^Authority=/{s///;p;q;}' <<< "${signing_details}")"
+            timestamp="$(sed -n '/^Timestamp=/{s///;p;q;}' <<< "${signing_details}")"
+            team_identifier="$(sed -n '/^TeamIdentifier=/{s///;p;q;}' <<< "${signing_details}")"
+
+            if [[ "${authority}" != "${APPLE_SIGNING_IDENTITY}" ]]; then
+              echo "${signing_target} was not signed by ${APPLE_SIGNING_IDENTITY}" >&2
+              exit 1
+            fi
+            if [[ -z "${timestamp}" || "${timestamp}" == "none" ]]; then
+              echo "${signing_target} has no secure timestamp" >&2
+              exit 1
+            fi
+            if [[ "${team_identifier}" != "${APPLE_TEAM_ID}" ]]; then
+              echo "${signing_target} has unexpected TeamIdentifier ${team_identifier}" >&2
+              exit 1
+            fi
+          done
+
+          architectures="$(lipo -archs "${app_path}/Contents/MacOS/Bambu Companion")"
+          [[ " ${architectures} " == *" arm64 "* ]]
+          [[ " ${architectures} " == *" x86_64 "* ]]
+
+          submission_dir="${RUNNER_TEMP}/notarization"
+          submission_path="${submission_dir}/${ARCHIVE_NAME}"
+          mkdir -p "${submission_dir}"
+          ditto -c -k --keepParent --sequesterRsrc "${app_path}" "${submission_path}"
+
+          echo "app_path=${app_path}" >> "${GITHUB_OUTPUT}"
+          echo "submission_path=${submission_path}" >> "${GITHUB_OUTPUT}"
+
+      - name: Notarize, staple, and package app
+        id: package
+        env:
+          APP_PATH: ${{ steps.signed.outputs.app_path }}
+          ARCHIVE_NAME: ${{ steps.version.outputs.archive_name }}
+          NOTARIZATION_PATH: ${{ steps.signed.outputs.submission_path }}
+          NOTARIZATION_USERNAME: ${{ secrets.APPLE_DEVELOPER_APP_USERNAME }}
+          NOTARIZATION_PASSWORD: ${{ secrets.APPLE_DEVELOPER_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${NOTARIZATION_USERNAME}" || -z "${NOTARIZATION_PASSWORD}" ]]; then
+            echo "Apple notarization credentials are required." >&2
+            exit 1
+          fi
+
+          submission_json="${RUNNER_TEMP}/notary-submission.json"
+          set +e
+          xcrun notarytool submit "${NOTARIZATION_PATH}" \
+            --apple-id "${NOTARIZATION_USERNAME}" \
+            --password "${NOTARIZATION_PASSWORD}" \
+            --team-id "${APPLE_TEAM_ID}" \
+            --wait \
+            --output-format json > "${submission_json}"
+          submit_exit=$?
+          set -e
+
+          cat "${submission_json}"
+          submission_status="$(jq -r '.status // empty' "${submission_json}" 2>/dev/null || true)"
+          submission_id="$(jq -r '.id // empty' "${submission_json}" 2>/dev/null || true)"
+          if [[ ${submit_exit} -ne 0 || "${submission_status}" != "Accepted" ]]; then
+            if [[ -n "${submission_id}" ]]; then
+              xcrun notarytool log "${submission_id}" \
+                --apple-id "${NOTARIZATION_USERNAME}" \
+                --password "${NOTARIZATION_PASSWORD}" \
+                --team-id "${APPLE_TEAM_ID}" || true
+            fi
+            exit 1
+          fi
+
+          xcrun stapler staple "${APP_PATH}"
+          xcrun stapler validate "${APP_PATH}"
+          codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+          spctl --assess --type execute --verbose=2 "${APP_PATH}"
+
+          output_dir="${RUNNER_TEMP}/release"
+          archive_path="${output_dir}/${ARCHIVE_NAME}"
+          mkdir -p "${output_dir}"
+          ditto -c -k --keepParent --sequesterRsrc "${APP_PATH}" "${archive_path}"
+
+          echo "archive_path=${archive_path}" >> "${GITHUB_OUTPUT}"
+
+      - name: Generate signed Sparkle appcast
+        if: github.ref_type == 'tag'
+        id: appcast
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${SPARKLE_PRIVATE_KEY}" ]]; then
+            echo "The SPARKLE_PRIVATE_KEY repository secret is required for tag builds." >&2
+            exit 1
+          fi
+
+          generate_appcast="$(find "${RUNNER_TEMP}/DerivedData/SourcePackages" \
+            -type f -path '*/Sparkle/bin/generate_appcast' -print -quit)"
+          if [[ -z "${generate_appcast}" ]]; then
+            echo "Sparkle generate_appcast tool was not found." >&2
+            exit 1
+          fi
+
+          appcast_path="${RUNNER_TEMP}/release/appcast.xml"
+          printf '%s' "${SPARKLE_PRIVATE_KEY}" | "${generate_appcast}" \
+            --ed-key-file - \
+            --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
+            -o "${appcast_path}" \
+            "${RUNNER_TEMP}/release"
+
+          xmllint --noout "${appcast_path}"
+          if ! grep -q 'sparkle:edSignature=' "${appcast_path}"; then
+            echo "The appcast was generated without an EdDSA signature. Check SPARKLE_PRIVATE_KEY." >&2
+            exit 1
+          fi
+
+          echo "path=${appcast_path}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.archive_name }}
+          path: ${{ steps.package.outputs.archive_path }}
+          if-no-files-found: error
+
+      - name: Upload appcast workflow artifact
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: appcast-${{ steps.version.outputs.value }}
+          path: ${{ steps.appcast.outputs.path }}
+          if-no-files-found: error
+
+      - name: Create draft release and upload archive
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE_PATH: ${{ steps.package.outputs.archive_path }}
+          APPCAST_PATH: ${{ steps.appcast.outputs.path }}
+        run: |
+          set -euo pipefail
+
+          if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release create "${GITHUB_REF_NAME}" \
+              --draft \
+              --verify-tag \
+              --title "${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi
+
+          gh release upload "${GITHUB_REF_NAME}" \
+            "${ARCHIVE_PATH}" \
+            "${APPCAST_PATH}" \
+            --clobber
