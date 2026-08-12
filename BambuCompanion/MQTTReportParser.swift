@@ -312,10 +312,11 @@ enum MQTTReportParser {
 
     private static func printErrorAlert(from printError: Int) -> PrinterAlert {
         let rawCode = rawErrorCode(printError)
+        let errorCode = formattedErrorCode(rawCode)
         if let errorText = HMSErrorCatalog.shared.text(forRawCode: rawCode) {
-            return PrinterAlert(title: errorText)
+            return PrinterAlert(title: errorText, code: errorCode)
         }
-        return PrinterAlert(title: "Print error", detail: formattedErrorCode(rawCode))
+        return PrinterAlert(title: "Print error", detail: errorCode, code: errorCode)
     }
 
     private static func hmsAlert(from hms: [String: Any]) -> PrinterAlert? {
@@ -334,7 +335,9 @@ enum MQTTReportParser {
         return PrinterAlert(
             title: errorText,
             wikiURL: knownHMSWikiURL[hmsCode],
-            source: .hms
+            source: .hms,
+            code: hmsCode,
+            notificationRepeatPolicy: oncePerPrintHMSCodes.contains(hmsCode) ? .oncePerPrint : .everyOccurrence
         )
     }
 
@@ -354,6 +357,14 @@ enum MQTTReportParser {
 
     private static let knownHMSWikiURL = [
         "HMS_1800_9700_0003_0001": URL(string: "https://wiki.bambulab.com/en/h2d/troubleshooting/hmscode/0700_9700_0003_0001")!
+    ]
+
+    // These advisories describe temporary high chamber temperature conditions
+    // that the printer is already mitigating. Keep active UI state live, but
+    // avoid repeatedly interrupting the user during the same print.
+    private static let oncePerPrintHMSCodes: Set<String> = [
+        "HMS_0300_0100_0003_000F", // Heatbed cooling is slow because the chamber is warm.
+        "HMS_0300_A700_0003_0001"  // Exhaust fan was automatically increased.
     ]
 
     private static func cameraStreamURL(from print: [String: Any]) -> String? {

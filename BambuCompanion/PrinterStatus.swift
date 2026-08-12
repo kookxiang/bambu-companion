@@ -343,11 +343,18 @@ struct PrinterAlert: Equatable {
     var detail: String?
     var wikiURL: URL?
     var source: PrinterAlertSource = .printer
+    var code: String?
+    var notificationRepeatPolicy: PrinterAlertNotificationRepeatPolicy = .everyOccurrence
 }
 
 enum PrinterAlertSource: Equatable {
     case printer
     case hms
+}
+
+enum PrinterAlertNotificationRepeatPolicy: Equatable {
+    case everyOccurrence
+    case oncePerPrint
 }
 
 enum PrinterAlertUpdate: Equatable {

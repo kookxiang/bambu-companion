@@ -644,10 +644,27 @@ final class MQTTReportParserTests: XCTestCase {
         XCTAssertTrue(status.alert?.title.contains("AMS-HT") == true)
         XCTAssertNil(status.alert?.detail)
         XCTAssertEqual(status.alert?.source, .hms)
+        XCTAssertEqual(status.alert?.code, "HMS_1800_9700_0003_0001")
+        XCTAssertEqual(status.alert?.notificationRepeatPolicy, .everyOccurrence)
         XCTAssertEqual(
             status.alert?.wikiURL?.absoluteString,
             "https://wiki.bambulab.com/en/h2d/troubleshooting/hmscode/0700_9700_0003_0001"
         )
+    }
+
+    func testMarksOnlyTransientChamberTemperatureWarningsAsOncePerPrint() throws {
+        let advisories = [
+            (attr: 0x0300_A700, code: 0x0003_0001, expectedCode: "HMS_0300_A700_0003_0001"),
+            (attr: 0x0300_0100, code: 0x0003_000F, expectedCode: "HMS_0300_0100_0003_000F")
+        ]
+
+        for advisory in advisories {
+            let json = #"{"print":{"hms":[{"attr":\#(advisory.attr),"code":\#(advisory.code)}]}}"#
+            let status = try MQTTReportParser.parse(Data(json.utf8))
+
+            XCTAssertEqual(status.alert?.code, advisory.expectedCode)
+            XCTAssertEqual(status.alert?.notificationRepeatPolicy, .oncePerPrint)
+        }
     }
 
     func testHidesHMSWarningWithoutMessage() throws {
@@ -1142,6 +1159,58 @@ final class MQTTReportParserTests: XCTestCase {
         XCTAssertEqual(gate.observe(status: PrinterStatus(activity: .printing, alert: secondAlert)), [.hmsAlert(secondAlert)])
         XCTAssertEqual(gate.observe(status: PrinterStatus(activity: .printing)), [])
         XCTAssertEqual(gate.observe(status: PrinterStatus(activity: .printing, alert: secondAlert)), [.hmsAlert(secondAlert)])
+    }
+
+    func testPrintNotificationGateOnlyNotifiesTransientAdvisoryOncePerPrint() {
+        var gate = PrintNotificationGate()
+        let chamberTemperatureAlert = PrinterAlert(
+            title: "Chamber temperature is high",
+            source: .hms,
+            code: "HMS_0300_A700_0003_0001",
+            notificationRepeatPolicy: .oncePerPrint
+        )
+        let slowCoolingAlert = PrinterAlert(
+            title: "Heatbed cooling is slow",
+            source: .hms,
+            code: "HMS_0300_0100_0003_000F",
+            notificationRepeatPolicy: .oncePerPrint
+        )
+
+        XCTAssertEqual(
+            gate.observe(status: PrinterStatus(activity: .printing, alert: chamberTemperatureAlert)),
+            [.hmsAlert(chamberTemperatureAlert)]
+        )
+        XCTAssertEqual(gate.observe(status: PrinterStatus(activity: .printing)), [])
+        XCTAssertEqual(gate.observe(status: PrinterStatus(activity: .printing, alert: chamberTemperatureAlert)), [])
+        XCTAssertEqual(
+            gate.observe(status: PrinterStatus(activity: .printing, alert: slowCoolingAlert)),
+            [.hmsAlert(slowCoolingAlert)]
+        )
+        XCTAssertEqual(gate.observe(status: PrinterStatus(activity: .printing)), [])
+        XCTAssertEqual(gate.observe(status: PrinterStatus(activity: .printing, alert: slowCoolingAlert)), [])
+    }
+
+    func testPrintNotificationGateAllowsTransientAdvisoryAgainForNextPrint() {
+        var gate = PrintNotificationGate()
+        let alert = PrinterAlert(
+            title: "Chamber temperature is high",
+            source: .hms,
+            code: "HMS_0300_A700_0003_0001",
+            notificationRepeatPolicy: .oncePerPrint
+        )
+
+        XCTAssertEqual(
+            gate.observe(status: PrinterStatus(activity: .printing, alert: alert)),
+            [.hmsAlert(alert)]
+        )
+        XCTAssertEqual(
+            gate.observe(status: PrinterStatus(activity: .finished)),
+            [.activity(.finished)]
+        )
+        XCTAssertEqual(
+            gate.observe(status: PrinterStatus(activity: .printing, alert: alert)),
+            [.activity(.printing), .hmsAlert(alert)]
+        )
     }
 
     func testPrintNotificationGateIgnoresNonHMSAlerts() {

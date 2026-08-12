@@ -58,8 +58,17 @@ final class AppState: NSObject, ObservableObject {
     }
 
     func save(configuration: PrinterConfiguration) throws {
+        let previousPrinterID = self.configuration.serialNumber
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+        let nextPrinterID = configuration.serialNumber
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
         try configurationStore.save(configuration)
         self.configuration = configuration
+        if previousPrinterID != nextPrinterID {
+            notificationGate.reset()
+        }
         reconnectIfConfigured()
     }
 
@@ -80,7 +89,6 @@ final class AppState: NSObject, ObservableObject {
         coverImageService.reset()
         currentCoverJobKey = nil
         currentCoverAttemptKey = nil
-        notificationGate.reset()
         status = .empty
         coverImageState = .unavailable
 
@@ -207,8 +215,12 @@ final class AppState: NSObject, ObservableObject {
 struct PrintNotificationGate {
     private var lastEffectiveActivity: PrinterActivity?
     private var lastHMSAlert: PrinterAlert?
+    private var printSessionIsActive = false
+    private var hasPrintSession = false
+    private var notifiedOncePerPrintHMSAlerts: Set<String> = []
 
     mutating func observe(status: PrinterStatus) -> [PrintNotificationEvent] {
+        updatePrintSession(for: status.activity)
         var events: [PrintNotificationEvent] = []
         if let activity = observeActivity(status.activity) {
             events.append(.activity(activity))
@@ -220,7 +232,25 @@ struct PrintNotificationGate {
     }
 
     mutating func observe(activity: PrinterActivity) -> Bool {
-        observeActivity(activity) != nil
+        updatePrintSession(for: activity)
+        return observeActivity(activity) != nil
+    }
+
+    private mutating func updatePrintSession(for activity: PrinterActivity) {
+        switch activity {
+        case .preparing, .printing, .paused:
+            guard !printSessionIsActive else {
+                return
+            }
+            printSessionIsActive = true
+            hasPrintSession = true
+            lastHMSAlert = nil
+            notifiedOncePerPrintHMSAlerts.removeAll()
+        case .idle, .cancelled, .finished, .failed:
+            printSessionIsActive = false
+        case .unknown:
+            break
+        }
     }
 
     private mutating func observeActivity(_ activity: PrinterActivity) -> PrinterActivity? {
@@ -247,12 +277,23 @@ struct PrintNotificationGate {
         guard lastHMSAlert != alert else {
             return nil
         }
+        guard alert.notificationRepeatPolicy == .oncePerPrint, hasPrintSession else {
+            return alert
+        }
+
+        let alertKey = alert.code ?? "\(alert.title)\n\(alert.detail ?? "")"
+        guard notifiedOncePerPrintHMSAlerts.insert(alertKey).inserted else {
+            return nil
+        }
         return alert
     }
 
     mutating func reset() {
         lastEffectiveActivity = nil
         lastHMSAlert = nil
+        printSessionIsActive = false
+        hasPrintSession = false
+        notifiedOncePerPrintHMSAlerts.removeAll()
     }
 }
 
