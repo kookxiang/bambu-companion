@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import OSLog
 import SwiftUI
 import UserNotifications
 
@@ -114,6 +115,10 @@ final class AppState: NSObject, ObservableObject {
         coverImageTask = nil
         notificationGate.reset()
         connectionState = configuration.isComplete ? .disconnected : .notConfigured
+    }
+
+    func startNotifications() {
+        notificationService.start()
     }
 
     private func scheduleReconnect(for client: BambuMQTTClient) {
@@ -450,16 +455,41 @@ extension AppState: BambuMQTTClientDelegate {
 }
 
 private final class PrintNotificationService: NSObject, UNUserNotificationCenterDelegate {
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.kookxiang.bambuCompanion",
+        category: "Notifications"
+    )
     private static let notificationSound = NSSound(named: NSSound.Name("Glass"))
-    private let center = UNUserNotificationCenter.current()
+    private var center: UNUserNotificationCenter?
 
-    override init() {
-        super.init()
+    func start() {
+        guard center == nil else {
+            return
+        }
+
+        let center = UNUserNotificationCenter.current()
+        self.center = center
         center.delegate = self
-        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        center.requestAuthorization(options: [.alert, .sound]) { granted, error in
+            if let error {
+                Self.logger.error(
+                    "Notification authorization failed: \(error.localizedDescription, privacy: .public)"
+                )
+                return
+            }
+
+            Self.logger.info(
+                "Notification authorization completed; granted=\(granted, privacy: .public)"
+            )
+        }
     }
 
     func notifyIfNeeded(event: PrintNotificationEvent, status: PrinterStatus, printerName: String) {
+        guard let center else {
+            Self.logger.error("Skipped notification because the notification service has not started")
+            return
+        }
+
         guard let notification = PrintStatusNotification(event: event, status: status, printerName: printerName) else {
             return
         }
@@ -470,21 +500,29 @@ private final class PrintNotificationService: NSObject, UNUserNotificationCenter
         content.threadIdentifier = "print-status"
         content.userInfo = notification.userInfo
 
-        let identifier = "\(notification.identifierPrefix)-\(Int(Date().timeIntervalSince1970))"
+        let identifier = "\(notification.identifierPrefix)-\(UUID().uuidString)"
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
-        center.add(request)
-        playNotificationSoundIfEnabled()
+        center.add(request) { error in
+            if let error {
+                Self.logger.error(
+                    "Notification delivery request failed: \(error.localizedDescription, privacy: .public)"
+                )
+                return
+            }
+
+            Self.playNotificationSoundIfEnabled(using: center)
+        }
     }
 
-    private func playNotificationSoundIfEnabled() {
+    private static func playNotificationSoundIfEnabled(using center: UNUserNotificationCenter) {
         center.getNotificationSettings { settings in
             guard settings.soundSetting == .enabled else {
                 return
             }
 
             DispatchQueue.main.async {
-                Self.notificationSound?.stop()
-                Self.notificationSound?.play()
+                notificationSound?.stop()
+                notificationSound?.play()
             }
         }
     }
@@ -493,7 +531,7 @@ private final class PrintNotificationService: NSObject, UNUserNotificationCenter
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner]
+        [.banner, .list]
     }
 }
 

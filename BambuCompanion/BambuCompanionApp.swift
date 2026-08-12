@@ -37,6 +37,7 @@ private final class BambuCompanionAppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindowController: SettingsWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        appState.startNotifications()
         configurePopover()
         configureStatusItem()
 
