@@ -497,7 +497,9 @@ private struct AMSSlotView: View {
 
             Text(slot.material ?? "--")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(slot.material == nil ? .tertiary : .secondary)
+                .foregroundStyle(
+                    slot.material == nil ? .tertiary : (slot.isActive ? .primary : .secondary)
+                )
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
@@ -596,6 +598,8 @@ private struct AMSSlotProgressBackground: View {
     let percent: Int?
     let isActive: Bool
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: 7)
@@ -628,14 +632,21 @@ private struct AMSSlotProgressBackground: View {
     }
 
     private var progressOpacity: Double {
-        if let colorHex, Color.isDark(hexRGB: colorHex) {
-            return isActive ? 0.64 : 0.52
+        switch colorScheme {
+        case .dark:
+            if let colorHex, Color.isDark(hexRGB: colorHex) {
+                return isActive ? 0.64 : 0.52
+            }
+            if let colorHex,
+               Color.isLight(hexRGB: colorHex) || Color.isNeutralGray(hexRGB: colorHex) {
+                return isActive ? 0.20 : 0.18
+            }
+            return isActive ? 0.22 : 0.26
+        case .light:
+            return isActive ? 0.30 : 0.24
+        @unknown default:
+            return isActive ? 0.24 : 0.22
         }
-        if let colorHex,
-           Color.isLight(hexRGB: colorHex) || Color.isNeutralGray(hexRGB: colorHex) {
-            return isActive ? 0.36 : 0.26
-        }
-        return isActive ? 0.42 : 0.30
     }
 }
 
