@@ -11,6 +11,8 @@ on:
         required: false
         type: string
   push:
+    branches:
+      - master
     tags:
       - "v*.*.*"
 
@@ -61,7 +63,11 @@ jobs:
           fi
 
           echo "value=${version}" >> "${GITHUB_OUTPUT}"
-          echo "archive_name=BambuCompanion-${version}-macOS.zip" >> "${GITHUB_OUTPUT}"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/master" ]]; then
+            echo "archive_name=BambuCompanion-ci-macOS.zip" >> "${GITHUB_OUTPUT}"
+          else
+            echo "archive_name=BambuCompanion-${version}-macOS.zip" >> "${GITHUB_OUTPUT}"
+          fi
 
       - name: Run tests
         run: |
@@ -233,9 +239,10 @@ jobs:
           echo "archive_path=${archive_path}" >> "${GITHUB_OUTPUT}"
 
       - name: Generate signed Sparkle appcast
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
         id: appcast
         env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'ci' }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
           set -euo pipefail
@@ -255,7 +262,7 @@ jobs:
           appcast_path="${RUNNER_TEMP}/release/appcast.xml"
           printf '%s' "${SPARKLE_PRIVATE_KEY}" | "${generate_appcast}" \
             --ed-key-file - \
-            --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
+            --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/" \
             -o "${appcast_path}" \
             "${RUNNER_TEMP}/release"
 
@@ -275,12 +282,63 @@ jobs:
           if-no-files-found: error
 
       - name: Upload appcast workflow artifact
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
         uses: actions/upload-artifact@v4
         with:
           name: appcast-${{ steps.version.outputs.value }}
           path: ${{ steps.appcast.outputs.path }}
           if-no-files-found: error
+
+      - name: Move ci tag and update prerelease
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPCAST_PATH: ${{ steps.appcast.outputs.path }}
+          ARCHIVE_PATH: ${{ steps.package.outputs.archive_path }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          MARKETING_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/ci" >/dev/null 2>&1; then
+            gh api \
+              --method PATCH \
+              "repos/${GITHUB_REPOSITORY}/git/refs/tags/ci" \
+              -f sha="${GITHUB_SHA}" \
+              -F force=true \
+              >/dev/null
+          else
+            gh api \
+              --method POST \
+              "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f ref="refs/tags/ci" \
+              -f sha="${GITHUB_SHA}" \
+              >/dev/null
+          fi
+
+          release_title="CI build ${MARKETING_VERSION} (${BUILD_NUMBER})"
+          release_notes="Automated notarized build from master commit ${GITHUB_SHA}."
+          if gh release view ci >/dev/null 2>&1; then
+            gh release edit ci \
+              --verify-tag \
+              --target "${GITHUB_SHA}" \
+              --title "${release_title}" \
+              --notes "${release_notes}" \
+              --prerelease \
+              --draft=false \
+              --latest=false
+          else
+            gh release create ci \
+              --verify-tag \
+              --title "${release_title}" \
+              --notes "${release_notes}" \
+              --prerelease
+          fi
+
+          gh release upload ci \
+            "${ARCHIVE_PATH}" \
+            "${APPCAST_PATH}" \
+            --clobber
 
       - name: Create draft release and upload archive
         if: github.ref_type == 'tag'
