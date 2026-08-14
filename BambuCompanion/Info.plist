@@ -27,7 +27,7 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>SUFeedURL</key>
-	<string>https://github.com/kookxiang/bambu-companion/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/kookxiang/bambu-companion/releases/download/ci/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>Kj3BFmJvrUp5q6mgJtK+TYxRYpwl9JfuBwcQ4abbtSw=</string>
 </dict>
