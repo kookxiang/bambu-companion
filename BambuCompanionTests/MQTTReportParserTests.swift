@@ -1,6 +1,68 @@
 import XCTest
 import Network
+import AppKit
 @testable import BambuCompanion
+
+@MainActor
+final class VideoPresentationTests: XCTestCase {
+    func testFullScreenLayoutDoesNotResizeLayerReturnedToPreview() {
+        let preview = VideoLayerHostView(frame: NSRect(x: 0, y: 0, width: 340, height: 191))
+        let fullScreenHost = FullScreenVideoHostView(frame: NSRect(x: 0, y: 0, width: 1920, height: 1080))
+        fullScreenHost.attach(displayLayer: preview.displayLayer)
+        fullScreenHost.layout()
+
+        preview.attachDisplayLayer()
+        fullScreenHost.frame.size = NSSize(width: 960, height: 540)
+        fullScreenHost.layout()
+
+        XCTAssertTrue(preview.displayLayer.superlayer === preview.layer)
+        XCTAssertEqual(preview.displayLayer.frame, preview.bounds)
+        XCTAssertEqual(preview.displayLayer.videoGravity, .resizeAspectFill)
+    }
+
+    func testFullScreenLayoutResizesLayerWhileAttached() {
+        let preview = VideoLayerHostView(frame: NSRect(x: 0, y: 0, width: 340, height: 191))
+        let fullScreenHost = FullScreenVideoHostView(frame: NSRect(x: 0, y: 0, width: 1920, height: 1080))
+        fullScreenHost.attach(displayLayer: preview.displayLayer)
+
+        fullScreenHost.frame.size = NSSize(width: 1280, height: 720)
+        fullScreenHost.layout()
+
+        XCTAssertTrue(preview.displayLayer.superlayer === fullScreenHost.layer)
+        XCTAssertEqual(preview.displayLayer.frame, fullScreenHost.bounds)
+        XCTAssertEqual(preview.displayLayer.videoGravity, .resizeAspect)
+    }
+
+    func testFullScreenDetachRemovesLayerBeforeReturningToPreview() {
+        let preview = VideoLayerHostView(frame: NSRect(x: 0, y: 0, width: 340, height: 191))
+        let fullScreenHost = FullScreenVideoHostView(frame: NSRect(x: 0, y: 0, width: 1920, height: 1080))
+        fullScreenHost.attach(displayLayer: preview.displayLayer)
+
+        fullScreenHost.detachDisplayLayer()
+        XCTAssertNil(preview.displayLayer.superlayer)
+        preview.attachDisplayLayer()
+        fullScreenHost.frame.size = NSSize(width: 960, height: 540)
+        fullScreenHost.layout()
+
+        XCTAssertTrue(preview.displayLayer.superlayer === preview.layer)
+        XCTAssertEqual(preview.displayLayer.frame, preview.bounds)
+    }
+
+    func testFullScreenDetachPreservesLayerAlreadyReturnedToPreview() {
+        let preview = VideoLayerHostView(frame: NSRect(x: 0, y: 0, width: 340, height: 191))
+        let fullScreenHost = FullScreenVideoHostView(frame: NSRect(x: 0, y: 0, width: 1920, height: 1080))
+        fullScreenHost.attach(displayLayer: preview.displayLayer)
+        preview.attachDisplayLayer()
+
+        fullScreenHost.detachDisplayLayer()
+        fullScreenHost.detachDisplayLayer()
+        fullScreenHost.frame.size = NSSize(width: 960, height: 540)
+        fullScreenHost.layout()
+
+        XCTAssertTrue(preview.displayLayer.superlayer === preview.layer)
+        XCTAssertEqual(preview.displayLayer.frame, preview.bounds)
+    }
+}
 
 final class MQTTReportParserTests: XCTestCase {
     func testVideoConnectionRefusedGetsActionableMessage() {

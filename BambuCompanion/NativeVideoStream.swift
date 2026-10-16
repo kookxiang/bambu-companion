@@ -918,7 +918,7 @@ private final class VideoHostContainerView: NSView {
     }
 }
 
-private final class VideoLayerHostView: NSView {
+final class VideoLayerHostView: NSView {
     let displayLayer = AVSampleBufferDisplayLayer()
 
     override init(frame frameRect: NSRect) {
@@ -1131,6 +1131,7 @@ private final class FullScreenVideoSourceWindow: NSObject, NSWindowDelegate {
             return
         }
         isClosing = true
+        videoHostView.detachDisplayLayer()
         window.delegate = nil
         window.orderOut(nil)
         window.close()
@@ -1141,6 +1142,8 @@ private final class FullScreenVideoSourceWindow: NSObject, NSWindowDelegate {
             return
         }
         isClosing = true
+        videoHostView.detachDisplayLayer()
+        window.delegate = nil
         onDismiss()
     }
 
@@ -1224,7 +1227,7 @@ private final class FullScreenVideoSourceWindow: NSObject, NSWindowDelegate {
     }
 }
 
-private final class FullScreenVideoHostView: NSView {
+final class FullScreenVideoHostView: NSView {
     private weak var displayLayer: AVSampleBufferDisplayLayer?
 
     override init(frame frameRect: NSRect) {
@@ -1249,9 +1252,16 @@ private final class FullScreenVideoHostView: NSView {
         layoutSubtreeIfNeeded()
     }
 
+    func detachDisplayLayer() {
+        if let displayLayer, displayLayer.superlayer === layer {
+            displayLayer.removeFromSuperlayer()
+        }
+        displayLayer = nil
+    }
+
     override func layout() {
         super.layout()
-        guard let displayLayer else {
+        guard let layer, let displayLayer, displayLayer.superlayer === layer else {
             return
         }
         CATransaction.begin()
