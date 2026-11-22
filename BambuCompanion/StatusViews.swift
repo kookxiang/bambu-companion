@@ -530,23 +530,8 @@ private struct AMSSlotView: View {
     let slot: AMSSlotStatus
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 3) {
-                Text(slot.index + 1, format: .number)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                if slot.isActive {
-                    Spacer(minLength: 0)
-                    Text("In use")
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.primary)
-                }
-            }
-            .font(.caption2)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-
-            HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
                 if let colorHex = slot.colorHex, let color = Color(hexRGB: colorHex) {
                     Circle()
                         .fill(color)
@@ -554,7 +539,7 @@ private struct AMSSlotView: View {
                             Circle()
                                 .strokeBorder(Color.isDark(hexRGB: colorHex) ? .white.opacity(0.45) : .secondary.opacity(0.45), lineWidth: 0.5)
                         }
-                        .frame(width: 9, height: 9)
+                        .frame(width: 7, height: 7)
                 }
                 Text(materialName)
                     .foregroundStyle(hasFilament ? .primary : .secondary)
@@ -563,34 +548,21 @@ private struct AMSSlotView: View {
             .lineLimit(1)
             .minimumScaleFactor(0.75)
 
-            Group {
-                if hasFilament, let percent = slot.remainingPercent {
-                    GeometryReader { proxy in
-                        Capsule()
-                            .fill(.quaternary)
-                            .overlay(alignment: .leading) {
-                                Capsule()
-                                    .fill(.secondary)
-                                    .frame(width: proxy.size.width * CGFloat(percent) / 100)
-                            }
-                    }
-                    .frame(height: 3)
-                } else if hasFilament {
-                    Text("Remaining unknown")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Color.clear
-                        .frame(height: 3)
-                        .accessibilityHidden(true)
+            HStack(spacing: 4) {
+                if slot.isActive {
+                    Text("In use")
+                        .fontWeight(.semibold)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
+                remainingIndicator
             }
+            .font(.caption2)
             .frame(maxWidth: .infinity, minHeight: 12, alignment: .leading)
             .lineLimit(1)
             .minimumScaleFactor(0.75)
         }
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
         .overlay {
             RoundedRectangle(cornerRadius: 7)
                 .strokeBorder(slot.isActive ? Color.accentColor : Color.secondary.opacity(0.22), lineWidth: slot.isActive ? 1.5 : 1)
@@ -599,6 +571,31 @@ private struct AMSSlotView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L10n.format("Slot %d", slot.index + 1))
         .accessibilityValue(accessibilityValue.joined(separator: ", "))
+    }
+
+    @ViewBuilder
+    private var remainingIndicator: some View {
+        if hasFilament, let percent = slot.remainingPercent {
+            GeometryReader { proxy in
+                Capsule()
+                    .fill(.quaternary)
+                    .overlay(alignment: .leading) {
+                        Capsule()
+                            .fill(.secondary)
+                            .frame(width: proxy.size.width * CGFloat(percent) / 100)
+                    }
+            }
+            .frame(height: 3)
+        } else if hasFilament {
+            if slot.isActive {
+                Image(systemName: "questionmark.circle")
+                    .help(L10n.string("Remaining unknown"))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Remaining unknown")
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     private var hasFilament: Bool {
