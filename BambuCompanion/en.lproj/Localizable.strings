@@ -26,6 +26,11 @@
 "Connecting..." = "Connecting...";
 "Local network unavailable: %@" = "Local network unavailable: %@";
 "MQTT connection timed out" = "MQTT connection timed out";
+"Waiting for printer status" = "Waiting for printer status";
+"Connection failed" = "Connection failed";
+"Connection test succeeded" = "Connection test succeeded";
+"Printer report subscription was rejected. Check the serial number." = "Printer report subscription was rejected. Check the serial number.";
+"No printer status received. Check the serial number and LAN settings." = "No printer status received. Check the serial number and LAN settings.";
 "Current: %@" = "Current: %@";
 "Disconnected" = "Disconnected";
 "Downloading model" = "Downloading model";
@@ -97,10 +102,12 @@
 "Right" = "Right";
 "Save" = "Save";
 "Saved. Reconnecting..." = "Saved. Reconnecting...";
+"Saved." = "Saved.";
 "Serial number" = "Serial number";
 "Series" = "Series";
 "Set up your printer" = "Set up your printer";
 "Settings" = "Settings";
+"Settings…" = "Settings…";
 "Show LAN access code" = "Show LAN access code";
 "Show serial number" = "Show serial number";
 "Stainless steel" = "Stainless steel";

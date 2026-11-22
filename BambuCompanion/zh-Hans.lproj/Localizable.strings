@@ -26,6 +26,11 @@
 "Connecting..." = "正在连接...";
 "Local network unavailable: %@" = "局域网不可用：%@";
 "MQTT connection timed out" = "MQTT 连接超时";
+"Waiting for printer status" = "等待打印机状态";
+"Connection failed" = "连接失败";
+"Connection test succeeded" = "连接测试成功";
+"Printer report subscription was rejected. Check the serial number." = "打印机拒绝了状态订阅，请检查序列号。";
+"No printer status received. Check the serial number and LAN settings." = "未收到打印机状态，请检查序列号及局域网设置。";
 "Current: %@" = "当前：%@";
 "Disconnected" = "已断开";
 "Downloading model" = "下载模型中";
@@ -97,10 +102,12 @@
 "Right" = "右";
 "Save" = "保存";
 "Saved. Reconnecting..." = "已保存，正在重新连接...";
+"Saved." = "已保存。";
 "Serial number" = "序列号";
 "Series" = "系列";
 "Set up your printer" = "设置你的打印机";
 "Settings" = "设置";
+"Settings…" = "设置…";
 "Show LAN access code" = "显示局域网访问码";
 "Show serial number" = "显示序列号";
 "Stainless steel" = "不锈钢";

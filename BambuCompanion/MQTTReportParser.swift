@@ -6,19 +6,33 @@ enum MQTTReportParser {
         guard let root = object as? [String: Any] else {
             return .empty
         }
-        let print = (root["print"] as? [String: Any]) ?? root
+        let print: [String: Any]
+        if let nested = root["print"] {
+            guard let fields = nested as? [String: Any] else { return .empty }
+            print = fields
+        } else {
+            print = root
+        }
+        if let command = print["command"] as? String, command != "push_status", print["result"] != nil {
+            return .empty
+        }
 
         var status = PrinterStatus()
         status.activity = activity(from: stringValue(print["gcode_state"]) ?? stringValue(print["print_status"]))
         status.progress = intValue(print["mc_percent"]) ?? intValue(print["print_progress"])
         status.printSpeedMode = printSpeedMode(from: print)
+        let subtaskID = stringValue(print["subtask_id"])?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let subtaskID, !subtaskID.isEmpty, subtaskID != "0" {
+            status.subtaskID = subtaskID
+        }
         status.rawFile = stringValue(print["file"])
         status.gcodeFile = stringValue(print["gcode_file"])
         status.gcodeFileDownloaded = stringValue(print["gcode_file_downloaded"])
         status.subtaskName = stringValue(print["subtask_name"])
         status.gcodeFilePreparePercent = intValue(print["gcode_file_prepare_percent"])
         status.jobName = status.subtaskName?.isEmpty == false ? status.subtaskName : status.gcodeFile
-        status.remainingMinutes = intValue(print["mc_remaining_time"]) ?? intValue(print["remaining_time"])
+        let remainingMinutes = intValue(print["mc_remaining_time"]) ?? intValue(print["remaining_time"])
+        status.remainingMinutes = remainingMinutes.flatMap { $0 >= 0 ? $0 : nil }
         status.currentLayer = intValue(print["layer_num"]) ?? intValue(print["current_layer"])
         status.totalLayers = intValue(print["total_layer_num"]) ?? intValue(print["total_layers"])
         if let stageID = currentStageID(from: print) {
@@ -57,7 +71,9 @@ enum MQTTReportParser {
         status.airductMode = airductMode(from: print)
         status.fans = fanStatus(from: print)
         status.amsUnits = amsUnits(from: print)
-        status.updatedAt = Date()
+        if status != .empty {
+            status.updatedAt = Date()
+        }
         return status
     }
 
@@ -307,7 +323,7 @@ enum MQTTReportParser {
     }
 
     private static func containsAlertUpdate(_ print: [String: Any]) -> Bool {
-        print.keys.contains("print_error") || print.keys.contains("hms")
+        intValue(print["print_error"]) != nil || print["hms"] is [[String: Any]]
     }
 
     private static func printErrorAlert(from printError: Int) -> PrinterAlert {

@@ -10,6 +10,10 @@ enum PrinterActivity: String, Equatable {
     case failed
     case unknown
 
+    var hasActiveJob: Bool {
+        self == .preparing || self == .printing || self == .paused
+    }
+
     var title: String {
         switch self {
         case .idle: return L10n.string("Idle")
@@ -213,6 +217,8 @@ struct PrinterStatus: Equatable {
     var currentLayer: Int?
     var totalLayers: Int?
     var currentStage: PrinterStage?
+    var subtaskID: String?
+    var remainingTimeReportedAt: Date?
     var nozzleSpecification: NozzleSpecification?
     var nozzleTemperature: Double?
     var targetNozzleTemperature: Double?
@@ -247,10 +253,16 @@ struct PrinterStatus: Equatable {
     }
 
     var displayedProgress: Int? {
-        if activity == .preparing {
-            return gcodeFilePreparePercent ?? progress
+        switch activity {
+        case .idle: return nil
+        case .preparing: return gcodeFilePreparePercent ?? progress
+        default: return progress
         }
-        return progress
+    }
+
+    var estimatedCompletionDate: Date? {
+        guard activity == .printing, let remainingMinutes, let remainingTimeReportedAt else { return nil }
+        return remainingTimeReportedAt.addingTimeInterval(TimeInterval(remainingMinutes) * 60)
     }
 
     var menuBarTitle: String? {
@@ -269,27 +281,60 @@ struct PrinterStatus: Equatable {
 
     static let empty = PrinterStatus()
 
+    func startsNewJob(with update: PrinterStatus) -> Bool {
+        let nextActivity = update.activity == .unknown ? activity : update.activity
+        guard nextActivity != .idle else { return false }
+        if nextActivity.hasActiveJob && activity != .unknown && !activity.hasActiveJob {
+            return true
+        }
+        if update.activity == .preparing && (activity == .printing || activity == .paused) {
+            return true
+        }
+        if let subtaskID, let nextSubtaskID = update.subtaskID {
+            return subtaskID != nextSubtaskID
+        }
+        if let subtaskName, !subtaskName.isEmpty, let nextName = update.subtaskName, !nextName.isEmpty {
+            return subtaskName != nextName
+        }
+        if let rawFile, !rawFile.isEmpty, let nextFile = update.rawFile, !nextFile.isEmpty {
+            return rawFile != nextFile
+        }
+        if activity == .preparing && nextActivity == .printing {
+            return false
+        }
+        if let gcodeFile, !gcodeFile.isEmpty, let nextFile = update.gcodeFile, !nextFile.isEmpty {
+            return gcodeFile != nextFile
+        }
+        return false
+    }
+
     func mergingIncrementalUpdate(_ update: PrinterStatus) -> PrinterStatus {
         var merged = self
         if update.activity != .unknown {
             merged.activity = update.activity
         }
-        merged.progress = update.progress ?? progress
-        merged.printSpeedMode = update.printSpeedMode ?? printSpeedMode
-        merged.rawFile = update.rawFile ?? rawFile
-        merged.gcodeFile = update.gcodeFile ?? gcodeFile
-        merged.gcodeFileDownloaded = update.gcodeFileDownloaded ?? gcodeFileDownloaded
-        merged.subtaskName = update.subtaskName ?? subtaskName
-        merged.gcodeFilePreparePercent = update.gcodeFilePreparePercent ?? gcodeFilePreparePercent
-        merged.jobName = update.jobName ?? jobName
-        merged.remainingMinutes = update.remainingMinutes ?? remainingMinutes
-        merged.currentLayer = update.currentLayer ?? currentLayer
-        merged.totalLayers = update.totalLayers ?? totalLayers
-        switch update.currentStageUpdate {
-        case .unchanged:
-            break
-        case .set(let currentStage):
-            merged.currentStage = currentStage
+        if merged.activity == .idle || startsNewJob(with: update) {
+            merged.clearJob()
+        }
+        if merged.activity != .idle {
+            merged.progress = update.progress ?? merged.progress
+            merged.printSpeedMode = update.printSpeedMode ?? merged.printSpeedMode
+            merged.rawFile = update.rawFile ?? merged.rawFile
+            merged.gcodeFile = update.gcodeFile ?? merged.gcodeFile
+            merged.gcodeFileDownloaded = update.gcodeFileDownloaded ?? merged.gcodeFileDownloaded
+            merged.subtaskName = update.subtaskName ?? merged.subtaskName
+            merged.subtaskID = update.subtaskID ?? merged.subtaskID
+            merged.gcodeFilePreparePercent = update.gcodeFilePreparePercent ?? merged.gcodeFilePreparePercent
+            merged.jobName = update.jobName ?? merged.jobName
+            if let remainingMinutes = update.remainingMinutes {
+                merged.remainingMinutes = remainingMinutes
+                merged.remainingTimeReportedAt = update.updatedAt
+            }
+            merged.currentLayer = update.currentLayer ?? merged.currentLayer
+            merged.totalLayers = update.totalLayers ?? merged.totalLayers
+            if case .set(let currentStage) = update.currentStageUpdate {
+                merged.currentStage = currentStage
+            }
         }
         merged.currentStageUpdate = .unchanged
         merged.nozzleSpecification = update.nozzleSpecification ?? nozzleSpecification
@@ -321,6 +366,26 @@ struct PrinterStatus: Equatable {
         }
         merged.updatedAt = update.updatedAt ?? updatedAt
         return merged
+    }
+
+    private mutating func clearJob() {
+        progress = nil
+        printSpeedMode = nil
+        jobName = nil
+        rawFile = nil
+        gcodeFile = nil
+        gcodeFileDownloaded = nil
+        subtaskName = nil
+        subtaskID = nil
+        gcodeFilePreparePercent = nil
+        remainingMinutes = nil
+        remainingTimeReportedAt = nil
+        currentLayer = nil
+        totalLayers = nil
+        currentStage = nil
+        if alert?.source == .printer {
+            alert = nil
+        }
     }
 }
 
@@ -420,15 +485,28 @@ enum ConnectionState: Equatable {
     case notConfigured
     case disconnected
     case connecting
+    case waitingForReport
     case connected
     case authenticationFailed
     case failed(String)
+
+    var isConnecting: Bool {
+        self == .connecting || self == .waitingForReport
+    }
+
+    static func failure(_ error: Error) -> Self {
+        if let clientError = error as? BambuMQTTClient.ClientError, clientError.isAuthenticationFailure {
+            return .authenticationFailed
+        }
+        return .failed(error.localizedDescription)
+    }
 
     var title: String {
         switch self {
         case .notConfigured: return L10n.string("Not configured")
         case .disconnected: return L10n.string("Disconnected")
         case .connecting: return L10n.string("Connecting")
+        case .waitingForReport: return L10n.string("Waiting for printer status")
         case .connected: return L10n.string("Connected")
         case .authenticationFailed: return L10n.string("Authentication failed")
         case .failed(let message): return message

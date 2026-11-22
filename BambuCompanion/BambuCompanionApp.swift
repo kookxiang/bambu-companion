@@ -11,8 +11,15 @@ struct BambuCompanionApp: App {
 
     var body: some Scene {
         Settings {
-            SettingsView()
-                .environmentObject(appDelegate.appState)
+            EmptyView()
+        }
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    appDelegate.showSettingsWindow()
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
         }
     }
 }
@@ -120,30 +127,36 @@ private final class BambuCompanionAppDelegate: NSObject, NSApplicationDelegate {
         popover.contentViewController?.view.window?.makeKey()
     }
 
-    private func showSettingsWindow() {
+    func showSettingsWindow() {
         let targetScreen = popover.contentViewController?.view.window?.screen
             ?? statusItem.button?.window?.screen
             ?? NSScreen.main
-
-        if settingsWindowController == nil {
-            settingsWindowController = SettingsWindowController(appState: appState)
-        }
-        let controller = settingsWindowController
 
         Self.logger.info(
             "Settings requested; popoverVisible=\(self.popover.isShown, privacy: .public) policy=\(NSApp.activationPolicy().rawValue, privacy: .public)"
         )
 
-        if popover.isShown {
-            popover.performClose(nil)
+        guard popover.isShown else {
+            presentSettings(on: targetScreen)
+            return
         }
+        popover.performClose(nil)
 
         // A freshly launched LSUIElement app may still be processing the
         // transient popover's resignation. Give AppKit one event-loop turn to
         // finish that transition before activating a standalone window.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            controller?.show(on: targetScreen)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.presentSettings(on: targetScreen)
         }
+    }
+
+    private func presentSettings(on screen: NSScreen?) {
+        if settingsWindowController == nil {
+            settingsWindowController = SettingsWindowController(appState: appState) { [weak self] in
+                self?.settingsWindowController = nil
+            }
+        }
+        settingsWindowController?.show(on: screen)
     }
 }
 
@@ -154,10 +167,15 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
         category: "Windowing"
     )
     private var focusRequestID = 0
+    private let connectionTest: PrinterConnectionTest
+    private let onClose: () -> Void
 
-    init(appState: AppState) {
+    init(appState: AppState, onClose: @escaping () -> Void) {
+        let connectionTest = PrinterConnectionTest()
+        self.connectionTest = connectionTest
+        self.onClose = onClose
         let hostingController = NSHostingController(
-            rootView: SettingsView()
+            rootView: SettingsView(connectionTest: connectionTest)
                 .environmentObject(appState)
         )
         let window = NSWindow(contentViewController: hostingController)
@@ -185,7 +203,12 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
 
         focusRequestID += 1
         let requestID = focusRequestID
-        center(window, on: screen)
+        if !window.isVisible && !window.isMiniaturized {
+            center(window, on: screen)
+        }
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
 
         // LSUIElement apps do not normally participate in activation. Switch
         // to a regular policy while the settings window is open. The policy
@@ -216,8 +239,10 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
 
     func windowWillClose(_ notification: Notification) {
         focusRequestID += 1
+        connectionTest.cancel()
         NSApp.setActivationPolicy(.accessory)
         Self.logger.info("Settings closed; restored accessory activation policy")
+        onClose()
     }
 
     private func focus(_ window: NSWindow, requestID: Int, attempt: Int) {

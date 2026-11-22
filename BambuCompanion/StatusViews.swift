@@ -47,20 +47,21 @@ struct StatusSummaryView: View {
                                         .help(L10n.format("Print speed: %@", speedMode.displayTitle))
                                 }
                             }
-                            Text(statusDetail)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
+                            if let statusDetail {
+                                Text(statusDetail)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
                         }
 
                         Spacer(minLength: 8)
                         progressBadge
                     }
 
-                    PrintProgressView(
-                        progress: status.displayedProgress ?? 0,
-                        speedMode: status.printSpeedMode
-                    )
+                    if let progress = status.displayedProgress {
+                        PrintProgressView(progress: progress, speedMode: status.printSpeedMode)
+                    }
                 }
             }
 
@@ -81,7 +82,9 @@ struct StatusSummaryView: View {
                 if status.fans.hasVisibleValue || status.airductMode != nil {
                     FanMetricView(fans: status.fans, airductMode: status.airductMode)
                 }
-                RemainingMetricView(value: remainingTime, completionDate: estimatedCompletionDate)
+                if status.activity.hasActiveJob {
+                    RemainingMetricView(value: remainingTime, completionDate: status.estimatedCompletionDate)
+                }
             }
 
             if !status.amsUnits.isEmpty {
@@ -106,8 +109,12 @@ struct StatusSummaryView: View {
         ]
     }
 
-    private var statusDetail: String {
-        status.jobName?.isEmpty == false ? status.jobName! : L10n.string("No active job")
+    private var statusDetail: String? {
+        if status.activity == .idle {
+            return L10n.string("No active job")
+        }
+        guard let jobName = status.jobName, !jobName.isEmpty else { return nil }
+        return jobName
     }
 
     private var layerText: String? {
@@ -123,32 +130,32 @@ struct StatusSummaryView: View {
         return L10n.format("Layer %d", currentLayer)
     }
 
+    @ViewBuilder
     private var progressBadge: some View {
-        VStack(alignment: .trailing, spacing: 2) {
-            Text("\(status.displayedProgress ?? 0)%")
-                .font(.system(.title3, design: .rounded, weight: .semibold))
+        let progress = status.displayedProgress
+        let layer = layerText
+        if progress != nil || layer != nil {
+            VStack(alignment: .trailing, spacing: 2) {
+                if let progress {
+                    Text("\(progress)%")
+                        .font(.system(.title3, design: .rounded, weight: .semibold))
+                }
 
-            if let layerText {
-                Text(layerText)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                if let layer {
+                    Text(layer)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
             }
+            .monospacedDigit()
+            .frame(minWidth: 58, alignment: .trailing)
         }
-        .monospacedDigit()
-        .frame(minWidth: 58, alignment: .trailing)
     }
 
     private var remainingTime: String {
         DurationText.remainingMinutes(status.remainingMinutes)
-    }
-
-    private var estimatedCompletionDate: Date? {
-        guard let minutes = status.remainingMinutes else {
-            return nil
-        }
-        return Date().addingTimeInterval(TimeInterval(minutes * 60))
     }
 
     @ViewBuilder

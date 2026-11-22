@@ -21,6 +21,7 @@ struct SettingsView: View {
     }
 
     @EnvironmentObject private var appState: AppState
+    @ObservedObject var connectionTest: PrinterConnectionTest
     @State private var draft = PrinterConfiguration(displayName: "", host: "", serialNumber: "", accessCode: "")
     @State private var message: String?
     @State private var revealedFields: Set<ProtectedField> = []
@@ -54,19 +55,21 @@ struct SettingsView: View {
                     .keyboardShortcut(.defaultAction)
 
                     Button {
-                        testConnection()
+                        message = nil
+                        connectionTest.start(configuration: draft)
                     } label: {
                         Label("Test Connection", systemImage: "network")
                     }
-                    .disabled(!draft.isComplete)
+                    .disabled(!draft.isComplete || connectionTest.state?.isConnecting == true)
 
                     Spacer()
                 }
 
-                if let message {
-                    Text(message)
+                if let feedback = connectionFeedback ?? message {
+                    Text(feedback)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             } footer: {
                 Text("The access code is stored in Keychain. The app connects to MQTT over TLS on port 8883 and subscribes to device/{serial}/report.")
@@ -81,6 +84,17 @@ struct SettingsView: View {
             draft = appState.configuration
             draft.serialNumber = draft.serialNumber.uppercased()
         }
+        .onChange(of: draft) {
+            connectionTest.cancel()
+            message = nil
+        }
+    }
+
+    private var connectionFeedback: String? {
+        if connectionTest.state == .connected {
+            return L10n.string("Connection test succeeded")
+        }
+        return connectionTest.state?.title
     }
 
     private var uppercaseSerialNumber: Binding<String> {
@@ -125,21 +139,56 @@ struct SettingsView: View {
     }
 
     private func saveAndReconnect() {
+        connectionTest.cancel()
         do {
             try appState.save(configuration: draft)
-            message = L10n.string("Saved. Reconnecting...")
+            message = L10n.string(draft.isComplete ? "Saved. Reconnecting..." : "Saved.")
         } catch {
             message = error.localizedDescription
         }
     }
+}
 
-    private func testConnection() {
-        do {
-            try appState.save(configuration: draft)
-            appState.reconnectIfConfigured()
-            message = L10n.string("Connecting...")
-        } catch {
-            message = error.localizedDescription
+@MainActor
+final class PrinterConnectionTest: ObservableObject, BambuMQTTClientDelegate {
+    @Published private(set) var state: ConnectionState?
+    private var client: BambuMQTTClient?
+
+    func start(configuration: PrinterConfiguration) {
+        stopClient()
+        state = .connecting
+        let client = BambuMQTTClient(configuration: configuration)
+        client.delegate = self
+        self.client = client
+        client.connect()
+    }
+
+    func cancel() {
+        stopClient()
+        state = nil
+    }
+
+    func mqttClient(_ client: BambuMQTTClient, didReceive event: BambuMQTTClient.Event) {
+        guard self.client === client else { return }
+        switch event {
+        case .waitingForNetwork:
+            break
+        case .subscribed:
+            state = .waitingForReport
+        case .report:
+            stopClient()
+            state = .connected
+        case .failed(let error):
+            stopClient()
+            state = .failure(error)
+        case .disconnected:
+            stopClient()
+            state = .disconnected
         }
+    }
+
+    private func stopClient() {
+        client?.disconnect()
+        client = nil
     }
 }

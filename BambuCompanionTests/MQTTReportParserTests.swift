@@ -260,15 +260,67 @@ final class MQTTReportParserTests: XCTestCase {
     }
 
     func testIncrementalUpdatePreservesMissingFields() throws {
-        let base = try MQTTReportParser.parse(Data(#"{"print":{"gcode_state":"IDLE","mc_percent":0,"nozzle_temper":29}}"#.utf8))
+        let base = try MQTTReportParser.parse(Data(#"{"print":{"gcode_state":"RUNNING","mc_percent":12,"nozzle_temper":29}}"#.utf8))
         let update = try MQTTReportParser.parse(Data(#"{"print":{"bed_temper":31}}"#.utf8))
 
         let merged = base.mergingIncrementalUpdate(update)
 
-        XCTAssertEqual(merged.activity, .idle)
-        XCTAssertEqual(merged.progress, 0)
+        XCTAssertEqual(merged.activity, .printing)
+        XCTAssertEqual(merged.progress, 12)
         XCTAssertEqual(merged.nozzleTemperature, 29)
         XCTAssertEqual(merged.bedTemperature, 31)
+    }
+
+    func testIdleClearsPreviousJobEvenWhenReportRepeatsItsFields() throws {
+        let active = try MQTTReportParser.parse(Data(#"{"print":{"gcode_state":"RUNNING","subtask_id":"11","subtask_name":"Old job","gcode_file":"old.gcode","mc_percent":43,"mc_remaining_time":27,"layer_num":42,"nozzle_temper":215,"print_error":117473286}}"#.utf8))
+        let idle = try MQTTReportParser.parse(Data(#"{"print":{"gcode_state":"IDLE","subtask_name":"Old job","mc_percent":43}}"#.utf8))
+        let idleSnapshot = active.mergingIncrementalUpdate(idle)
+
+        XCTAssertEqual(idleSnapshot.activity, .idle)
+        XCTAssertNil(idleSnapshot.subtaskID)
+        XCTAssertNil(idleSnapshot.jobName)
+        XCTAssertNil(idleSnapshot.gcodeFile)
+        XCTAssertNil(idleSnapshot.progress)
+        XCTAssertNil(idleSnapshot.remainingMinutes)
+        XCTAssertNil(idleSnapshot.currentLayer)
+        XCTAssertNil(idleSnapshot.alert)
+        XCTAssertEqual(idleSnapshot.nozzleTemperature, 215)
+    }
+
+    func testNewSubtaskWithSameFilenameClearsOldMetrics() throws {
+        let active = try MQTTReportParser.parse(Data(#"{"print":{"gcode_state":"RUNNING","subtask_id":11,"gcode_file":"part.gcode","mc_percent":43,"mc_remaining_time":27,"layer_num":42,"stg_cur":2}}"#.utf8))
+        let next = try MQTTReportParser.parse(Data(#"{"print":{"subtask_id":"12","gcode_file":"part.gcode","mc_percent":1}}"#.utf8))
+        let merged = active.mergingIncrementalUpdate(next)
+
+        XCTAssertEqual(merged.activity, .printing)
+        XCTAssertEqual(merged.subtaskID, "12")
+        XCTAssertEqual(merged.jobName, "part.gcode")
+        XCTAssertEqual(merged.progress, 1)
+        XCTAssertNil(merged.remainingMinutes)
+        XCTAssertNil(merged.currentLayer)
+        XCTAssertNil(merged.currentStage)
+    }
+
+    func testSameFileStartsFreshAfterTerminalState() throws {
+        let finished = try MQTTReportParser.parse(Data(#"{"print":{"gcode_state":"FINISH","subtask_id":"0","subtask_name":"Part","mc_percent":100,"total_layer_num":100}}"#.utf8))
+        let next = try MQTTReportParser.parse(Data(#"{"print":{"gcode_state":"PREPARE","subtask_id":"0","subtask_name":"Part","gcode_file_prepare_percent":8}}"#.utf8))
+        let merged = finished.mergingIncrementalUpdate(next)
+
+        XCTAssertEqual(merged.jobName, "Part")
+        XCTAssertEqual(merged.displayedProgress, 8)
+        XCTAssertNil(merged.progress)
+        XCTAssertNil(merged.totalLayers)
+    }
+
+    func testCompletionEstimateUsesTimeOfRemainingTimeReport() {
+        let reportedAt = Date(timeIntervalSince1970: 1_000)
+        let first = PrinterStatus(activity: .printing, remainingMinutes: 12, updatedAt: reportedAt)
+        let temperature = PrinterStatus(nozzleTemperature: 200, updatedAt: reportedAt.addingTimeInterval(20))
+        let firstSnapshot = PrinterStatus.empty.mergingIncrementalUpdate(first)
+        let merged = firstSnapshot.mergingIncrementalUpdate(temperature)
+
+        XCTAssertEqual(merged.estimatedCompletionDate, reportedAt.addingTimeInterval(12 * 60))
+        XCTAssertNil(merged.mergingIncrementalUpdate(PrinterStatus(activity: .paused)).estimatedCompletionDate)
     }
 
     func testIncrementalUpdateIgnoresUnknownActivity() throws {
@@ -1119,10 +1171,11 @@ final class MQTTReportParserTests: XCTestCase {
         buffer.appendEncodedRemainingLength(publishPayload.count)
         buffer.append(publishPayload)
 
-        let packet = try XCTUnwrap(buffer.consumeMQTTPacket())
+        let packet = try XCTUnwrap(try buffer.consumeMQTTPacket())
 
         XCTAssertEqual(packet.type, 0x30)
-        XCTAssertEqual(packet.publishPayload, json)
+        XCTAssertEqual(packet.publishMessage?.topic, "device/serial/report")
+        XCTAssertEqual(packet.publishMessage?.payload, json)
     }
 
     func testMQTTPublishPayloadHandlesSlicedData() throws {
@@ -1134,7 +1187,83 @@ final class MQTTReportParserTests: XCTestCase {
 
         let packet = MQTTPacket(type: 0x30, payload: slicedPayload)
 
-        XCTAssertEqual(packet.publishPayload, json)
+        XCTAssertEqual(packet.publishMessage?.payload, json)
+    }
+
+    func testMQTTFramingPreservesIncompleteLengthAndBody() throws {
+        let payload = Data(repeating: 65, count: 200)
+        var wire = Data([0x30])
+        wire.appendEncodedRemainingLength(payload.count)
+        wire.append(payload)
+        let pingResponse = Data([0xD0, 0x00])
+
+        for split in 0..<wire.count {
+            var buffer = Data(wire.prefix(split))
+            XCTAssertNil(try buffer.consumeMQTTPacket(), "Split at byte \(split)")
+            XCTAssertEqual(buffer, Data(wire.prefix(split)))
+            buffer.append(wire.dropFirst(split))
+            buffer.append(pingResponse)
+            XCTAssertEqual(try buffer.consumeMQTTPacket()?.payload, payload)
+            XCTAssertEqual(try buffer.consumeMQTTPacket()?.type, 0xD0)
+            XCTAssertTrue(buffer.isEmpty)
+        }
+    }
+
+    func testMQTTFramingDistinguishesFourByteLengthFromInvalidContinuation() throws {
+        var incomplete = Data([0x30, 0x80, 0x80, 0x80, 0x01])
+        XCTAssertNil(try incomplete.consumeMQTTPacket())
+        XCTAssertEqual(incomplete.count, 5)
+
+        var invalid = Data([0x30, 0x80, 0x80, 0x80, 0x80])
+        XCTAssertThrowsError(try invalid.consumeMQTTPacket())
+    }
+
+    func testMQTTSubscriptionWaitsForValidReportOnExactTopic() throws {
+        let topic = "device/serial/report"
+        var subscription = MQTTReportSubscription()
+        let connack = MQTTPacket(type: 0x20, payload: Data([0x00, 0x00]))
+        let suback = MQTTPacket(type: 0x90, payload: Data([0x00, 0x01, 0x00]))
+
+        XCTAssertEqual(try subscription.receive(connack, reportTopic: topic), [.subscribe])
+        XCTAssertEqual(try subscription.receive(suback, reportTopic: topic), [.requestStatus])
+        XCTAssertTrue(try subscription.receive(publishPacket("bad JSON", topic: topic), reportTopic: topic).isEmpty)
+        XCTAssertTrue(try subscription.receive(publishPacket(#"{"print":{"command":"project_file","result":"success","subtask_id":"123"}}"#, topic: topic), reportTopic: topic).isEmpty)
+        XCTAssertTrue(try subscription.receive(publishPacket(#"{"print":{}}"#, topic: topic), reportTopic: topic).isEmpty)
+        XCTAssertTrue(try subscription.receive(publishPacket(#"{"print":{"gcode_state":"RUNNING"}}"#, topic: "device/other/report"), reportTopic: topic).isEmpty)
+
+        let actions = try subscription.receive(publishPacket(#"{"print":{"command":"push_status","gcode_state":"IDLE"}}"#, topic: topic), reportTopic: topic)
+        guard case .deliverReport(let status) = try XCTUnwrap(actions.first) else {
+            return XCTFail("Expected a valid status report")
+        }
+        XCTAssertEqual(status.activity, .idle)
+    }
+
+    func testMQTTSubscriptionBuffersEarlyReportUntilSuccessfulSUBACK() throws {
+        let topic = "device/serial/report"
+        var subscription = MQTTReportSubscription()
+        let connack = MQTTPacket(type: 0x20, payload: Data([0x00, 0x00]))
+        _ = try subscription.receive(connack, reportTopic: topic)
+        let report = publishPacket(#"{"print":{"mc_percent":12}}"#, topic: topic, type: 0x31)
+        XCTAssertTrue(try subscription.receive(report, reportTopic: topic).isEmpty)
+
+        var rejected = subscription
+        let rejection = MQTTPacket(type: 0x90, payload: Data([0x00, 0x01, 0x80]))
+        XCTAssertThrowsError(try rejected.receive(rejection, reportTopic: topic))
+        let suback = MQTTPacket(type: 0x90, payload: Data([0x00, 0x01, 0x00]))
+        let actions = try subscription.receive(suback, reportTopic: topic)
+        XCTAssertEqual(actions.count, 2)
+        XCTAssertEqual(actions.first, .requestStatus)
+        guard case .deliverReport(let status) = actions.last else {
+            return XCTFail("Expected the buffered report")
+        }
+        XCTAssertEqual(status.progress, 12)
+    }
+
+    private func publishPacket(_ json: String, topic: String, type: UInt8 = 0x30) -> MQTTPacket {
+        var payload = Data()
+        payload.appendMQTTString(topic)
+        payload.append(Data(json.utf8))
+        return MQTTPacket(type: type, payload: payload)
     }
 
     func testPrintNotificationGateOnlyNotifiesOnActivityChangesAfterFirstStatus() {

@@ -10,7 +10,6 @@ final class AppState: NSObject, ObservableObject {
     @Published private(set) var connectionState: ConnectionState = .notConfigured
     @Published private(set) var status: PrinterStatus = .empty
     @Published private(set) var coverImageState: CoverImageState = .unavailable
-    @Published var isShowingSettings = false
 
     private let configurationStore: PrinterConfigurationStore
     private let coverImageService = CoverImageService()
@@ -32,7 +31,7 @@ final class AppState: NSObject, ObservableObject {
                 return speedMode.symbolName
             }
             return status.activity == .printing ? "printer.filled.and.paper" : "printer"
-        case .connecting:
+        case .connecting, .waitingForReport:
             return "arrow.triangle.2.circlepath"
         case .authenticationFailed, .failed:
             return "printer.dotmatrix.fill.and.paper.fill"
@@ -85,13 +84,7 @@ final class AppState: NSObject, ObservableObject {
         }
         mqttClient?.disconnect()
         mqttClient = nil
-        coverImageTask?.cancel()
-        coverImageTask = nil
-        coverImageService.reset()
-        currentCoverJobKey = nil
-        currentCoverAttemptKey = nil
-        status = .empty
-        coverImageState = .unavailable
+        clearStatus()
 
         guard configuration.isComplete else {
             connectionState = .notConfigured
@@ -111,14 +104,26 @@ final class AppState: NSObject, ObservableObject {
         reconnectAttempt = 0
         mqttClient?.disconnect()
         mqttClient = nil
-        coverImageTask?.cancel()
-        coverImageTask = nil
+        clearStatus()
         notificationGate.reset()
         connectionState = configuration.isComplete ? .disconnected : .notConfigured
     }
 
     func startNotifications() {
         notificationService.start()
+    }
+
+    private func clearStatus() {
+        clearCoverImage()
+        status = .empty
+    }
+
+    private func clearCoverImage() {
+        coverImageTask?.cancel()
+        coverImageTask = nil
+        currentCoverJobKey = nil
+        currentCoverAttemptKey = nil
+        coverImageState = .unavailable
     }
 
     private func scheduleReconnect(for client: BambuMQTTClient) {
@@ -145,6 +150,9 @@ final class AppState: NSObject, ObservableObject {
     }
 
     private func apply(status newStatus: PrinterStatus) {
+        if status.startsNewJob(with: newStatus) {
+            clearCoverImage()
+        }
         let mergedStatus = status.mergingIncrementalUpdate(newStatus)
         let notificationEvents = notificationGate.observe(status: mergedStatus)
         status = mergedStatus
@@ -164,12 +172,9 @@ final class AppState: NSObject, ObservableObject {
         guard configuration.isComplete,
               status.activity == .printing || status.activity == .paused,
               status.gcodeFile?.isEmpty == false || status.subtaskName?.isEmpty == false else {
-            coverImageState = .unavailable
-            coverImageTask?.cancel()
-            coverImageTask = nil
-            coverImageService.reset()
-            currentCoverJobKey = nil
-            currentCoverAttemptKey = nil
+            if currentCoverJobKey != nil {
+                clearCoverImage()
+            }
             return
         }
 
@@ -384,72 +389,28 @@ enum VideoStreamURLBuilder {
 }
 
 extension AppState: BambuMQTTClientDelegate {
-    nonisolated func mqttClientDidConnect(_ client: BambuMQTTClient) {
-        Task { @MainActor in
-            guard self.mqttClient === client else {
-                return
+    func mqttClient(_ client: BambuMQTTClient, didReceive event: BambuMQTTClient.Event) {
+        guard mqttClient === client else { return }
+        switch event {
+        case .waitingForNetwork(let error):
+            clearStatus()
+            connectionState = .failed(L10n.format("Local network unavailable: %@", error.localizedDescription))
+        case .subscribed:
+            connectionState = .waitingForReport
+        case .report(let status):
+            apply(status: status)
+            if connectionState != .connected {
+                reconnectAttempt = 0
+                connectionState = .connected
             }
-            self.reconnectTask?.cancel()
-            self.reconnectTask = nil
-            self.reconnectAttempt = 0
-            self.connectionState = .connected
-        }
-    }
-
-    nonisolated func mqttClient(_ client: BambuMQTTClient, didReceiveReport data: Data) {
-        Task { @MainActor in
-            guard self.mqttClient === client else {
-                return
-            }
-            do {
-                let status = try MQTTReportParser.parse(data)
-                self.apply(status: status)
-            } catch {
-                self.connectionState = .failed(error.localizedDescription)
-            }
-        }
-    }
-
-    nonisolated func mqttClient(
-        _ client: BambuMQTTClient,
-        isWaitingForNetwork error: Error
-    ) {
-        Task { @MainActor in
-            guard self.mqttClient === client else {
-                return
-            }
-            self.connectionState = .failed(
-                L10n.format(
-                    "Local network unavailable: %@",
-                    error.localizedDescription
-                )
-            )
-        }
-    }
-
-    nonisolated func mqttClient(_ client: BambuMQTTClient, didFail error: Error) {
-        Task { @MainActor in
-            guard self.mqttClient === client else {
-                return
-            }
-            if error.localizedDescription.localizedCaseInsensitiveContains("authentication") {
-                self.reconnectTask?.cancel()
-                self.reconnectTask = nil
-                self.connectionState = .authenticationFailed
-            } else {
-                self.connectionState = .failed(error.localizedDescription)
-                self.scheduleReconnect(for: client)
-            }
-        }
-    }
-
-    nonisolated func mqttClientDidDisconnect(_ client: BambuMQTTClient) {
-        Task { @MainActor in
-            guard self.mqttClient === client else {
-                return
-            }
-            self.connectionState = self.configuration.isComplete ? .disconnected : .notConfigured
-            self.scheduleReconnect(for: client)
+        case .failed(let error):
+            clearStatus()
+            connectionState = .failure(error)
+            scheduleReconnect(for: client)
+        case .disconnected:
+            clearStatus()
+            connectionState = .disconnected
+            scheduleReconnect(for: client)
         }
     }
 }

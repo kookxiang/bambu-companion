@@ -33,7 +33,11 @@ struct MenuPanelView: View {
             if appState.configuration.isComplete {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: pictureInPictureState.isShowing ? 0 : 16) {
-                        StatusSummaryView(status: appState.status, coverImageState: appState.coverImageState)
+                        if appState.status.updatedAt != nil {
+                            StatusSummaryView(status: appState.status, coverImageState: appState.coverImageState)
+                        } else {
+                            connectionStatus
+                        }
                         VideoPreviewView(url: appState.videoStreamURL)
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -146,7 +150,7 @@ struct MenuPanelView: View {
                 Circle()
                     .fill(connectionColor)
                     .frame(width: 7, height: 7)
-                Text(appState.connectionState.title)
+                Text(connectionFooterTitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -179,6 +183,7 @@ struct MenuPanelView: View {
             } label: {
                 Label("Settings", systemImage: "gearshape")
             }
+            .keyboardShortcut(",", modifiers: .command)
 
             Button {
                 NSApp.terminate(nil)
@@ -190,11 +195,32 @@ struct MenuPanelView: View {
         .buttonStyle(.borderless)
     }
 
+    private var connectionStatus: some View {
+        HStack(spacing: 8) {
+            if appState.connectionState.isConnecting {
+                ProgressView()
+                    .controlSize(.small)
+            }
+            Text(appState.connectionState.title)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var connectionFooterTitle: String {
+        if case .failed = appState.connectionState {
+            return L10n.string("Connection failed")
+        }
+        return appState.connectionState.title
+    }
+
     private var connectionColor: Color {
         switch appState.connectionState {
         case .connected:
             return .green
-        case .connecting:
+        case .connecting, .waitingForReport:
             return .orange
         case .authenticationFailed, .failed:
             return .red
@@ -207,12 +233,7 @@ struct MenuPanelView: View {
         guard appState.configuration.isComplete else {
             return false
         }
-        switch appState.connectionState {
-        case .connected, .connecting:
-            return false
-        default:
-            return true
-        }
+        return appState.connectionState != .connected && !appState.connectionState.isConnecting
     }
 
 }

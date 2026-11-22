@@ -43,9 +43,9 @@ final class PrinterConfigurationStore {
     }
 
     func save(_ configuration: PrinterConfiguration) throws {
+        try keychain.saveAccessCode(configuration.accessCode)
         defaults.set(configuration.displayName.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Keys.displayName)
         defaults.set(configuration.host.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Keys.host)
         defaults.set(configuration.serialNumber.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Keys.serialNumber)
-        try keychain.saveAccessCode(configuration.accessCode)
     }
 }
