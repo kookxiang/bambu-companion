@@ -32,13 +32,18 @@ struct MenuPanelView: View {
         VStack(alignment: .leading, spacing: Self.panelSpacing) {
             if appState.configuration.isComplete {
                 ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: pictureInPictureState.isShowing ? 0 : 16) {
-                        if appState.status.updatedAt != nil {
-                            StatusSummaryView(status: appState.status, coverImageState: appState.coverImageState)
-                        } else {
-                            connectionStatus
+                    VStack(alignment: .leading, spacing: Self.panelSpacing) {
+                        VStack(alignment: .leading, spacing: pictureInPictureState.isShowing ? 0 : Self.panelSpacing) {
+                            if appState.status.updatedAt != nil {
+                                StatusSummaryView(status: appState.status, coverImageState: appState.coverImageState)
+                            } else {
+                                connectionStatus
+                            }
+                            VideoPreviewView(url: appState.videoStreamURL)
                         }
-                        VideoPreviewView(url: appState.videoStreamURL)
+                        if appState.status.updatedAt != nil {
+                            PrinterDetailsView(status: appState.status)
+                        }
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .background {

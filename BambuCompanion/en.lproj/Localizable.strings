@@ -40,12 +40,15 @@
 "Empty" = "Empty";
 "Expand %@" = "Expand %@";
 "Enter the printer IP, serial number, and LAN access code to start monitoring." = "Enter the printer IP, serial number, and LAN access code to start monitoring.";
-"Estimated completion unavailable" = "Estimated completion unavailable";
-"Estimated completion: %@" = "Estimated completion: %@";
+"%@ remaining" = "%@ remaining";
+"%@ · Estimated completion at %@" = "%@ · Estimated completion at %@";
+"%@ · Estimated completion tomorrow at %@" = "%@ · Estimated completion tomorrow at %@";
+"%@ · Estimated completion: %@" = "%@ · Estimated completion: %@";
 "Estimated remaining weight: %@ g" = "Estimated remaining weight: %@ g";
 "Failed" = "Failed";
 "Finished" = "Finished";
 "Fan" = "Fan";
+"Fan details" = "Fan details";
 "Exhaust" = "Exhaust";
 "Heating" = "Heating";
 "Heatbreak" = "Heatbreak";
@@ -95,7 +98,6 @@
 "Reconnect" = "Reconnect";
 "Reconnect Video" = "Reconnect Video";
 "Return Picture in Picture to this window" = "Return Picture in Picture to this window";
-"Remaining" = "Remaining";
 "Remaining: %d%%" = "Remaining: %d%%";
 "Right target: %@" = "Right target: %@";
 "Right: %@" = "Right: %@";

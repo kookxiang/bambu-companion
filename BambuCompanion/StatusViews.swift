@@ -65,6 +65,13 @@ struct StatusSummaryView: View {
                 }
             }
 
+            if status.activity.hasActiveJob, let remainingMinutes = status.remainingMinutes {
+                Text(timingSummary(remainingMinutes: remainingMinutes))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if let alert = status.alert {
                 AlertBannerView(alert: alert)
             }
@@ -79,16 +86,6 @@ struct StatusSummaryView: View {
                         temperature(status.targetChamberTemperature)
                     }
                 )
-                if status.fans.hasVisibleValue || status.airductMode != nil {
-                    FanMetricView(fans: status.fans, airductMode: status.airductMode)
-                }
-                if status.activity.hasActiveJob {
-                    RemainingMetricView(value: remainingTime, completionDate: status.estimatedCompletionDate)
-                }
-            }
-
-            if !status.amsUnits.isEmpty {
-                AMSUnitsView(units: status.amsUnits)
             }
         }
     }
@@ -154,8 +151,20 @@ struct StatusSummaryView: View {
         }
     }
 
-    private var remainingTime: String {
-        DurationText.remainingMinutes(status.remainingMinutes)
+    private func timingSummary(remainingMinutes: Int) -> String {
+        let remaining = L10n.format("%@ remaining", DurationText.remainingMinutes(remainingMinutes))
+        guard let completion = status.estimatedCompletionDate else { return remaining }
+
+        let calendar = Calendar.current
+        let time = completion.formatted(date: .omitted, time: .shortened)
+        if calendar.isDateInToday(completion) {
+            return L10n.format("%@ · Estimated completion at %@", remaining, time)
+        }
+        if calendar.isDateInTomorrow(completion) {
+            return L10n.format("%@ · Estimated completion tomorrow at %@", remaining, time)
+        }
+        let dateAndTime = completion.formatted(date: .abbreviated, time: .shortened)
+        return L10n.format("%@ · Estimated completion: %@", remaining, dateAndTime)
     }
 
     @ViewBuilder
@@ -183,6 +192,27 @@ struct StatusSummaryView: View {
 
     private func nozzleTemperature(_ value: Double?, target: Double?) -> NozzleTemperatureMetric {
         NozzleTemperatureMetric(current: value, target: target)
+    }
+}
+
+struct PrinterDetailsView: View {
+    let status: PrinterStatus
+
+    var body: some View {
+        if status.fans.hasVisibleValue || status.airductMode != nil || !status.amsUnits.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                if !status.amsUnits.isEmpty {
+                    AMSUnitsView(units: status.amsUnits)
+                }
+                if status.fans.hasVisibleValue || status.airductMode != nil {
+                    DisclosureGroup("Fan details") {
+                        FanMetricView(fans: status.fans, airductMode: status.airductMode)
+                            .padding(.top, 6)
+                    }
+                    .font(.caption)
+                }
+            }
+        }
     }
 }
 
@@ -869,30 +899,6 @@ private struct BedChamberMetricView: View {
                 .help(L10n.format("Target: %@", bedTargetTemperature))
         }
     }
-}
-
-private struct RemainingMetricView: View {
-    let value: String
-    let completionDate: Date?
-
-    var body: some View {
-        MetricView(title: "Remaining", value: value)
-            .help(helpText)
-    }
-
-    private var helpText: String {
-        guard let completionDate else {
-            return L10n.string("Estimated completion unavailable")
-        }
-        return L10n.format("Estimated completion: %@", Self.completionFormatter.string(from: completionDate))
-    }
-
-    private static let completionFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter
-    }()
 }
 
 private enum AirductModeText {

@@ -40,12 +40,15 @@
 "Empty" = "空";
 "Expand %@" = "展开 %@";
 "Enter the printer IP, serial number, and LAN access code to start monitoring." = "输入打印机 IP、序列号和局域网访问码以开始监控。";
-"Estimated completion unavailable" = "预计完成时间不可用";
-"Estimated completion: %@" = "预计完成：%@";
+"%@ remaining" = "剩余 %@";
+"%@ · Estimated completion at %@" = "%@ · 预计 %@ 完成";
+"%@ · Estimated completion tomorrow at %@" = "%@ · 预计明天 %@ 完成";
+"%@ · Estimated completion: %@" = "%@ · 预计 %@ 完成";
 "Estimated remaining weight: %@ g" = "预计剩余重量：%@ g";
 "Failed" = "失败";
 "Finished" = "已完成";
 "Fan" = "风扇";
+"Fan details" = "风扇详情";
 "Exhaust" = "外排";
 "Heating" = "加热";
 "Heatbreak" = "喉管";
@@ -95,7 +98,6 @@
 "Reconnect" = "重新连接";
 "Reconnect Video" = "重新连接视频";
 "Return Picture in Picture to this window" = "收回画中画到此窗口";
-"Remaining" = "剩余";
 "Remaining: %d%%" = "剩余：%d%%";
 "Right target: %@" = "右喷嘴目标：%@";
 "Right: %@" = "右喷嘴：%@";
