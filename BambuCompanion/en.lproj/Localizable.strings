@@ -97,6 +97,11 @@
 "Quit" = "Quit";
 "Reconnect" = "Reconnect";
 "Reconnect Video" = "Reconnect Video";
+"Reconnect Printer" = "Reconnect Printer";
+"Camera unavailable" = "Camera unavailable";
+"More options" = "More options";
+"In use" = "In use";
+"Remaining unknown" = "Remaining unknown";
 "Return Picture in Picture to this window" = "Return Picture in Picture to this window";
 "Remaining: %d%%" = "Remaining: %d%%";
 "Right target: %@" = "Right target: %@";

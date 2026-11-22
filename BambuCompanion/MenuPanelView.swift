@@ -161,15 +161,6 @@ struct MenuPanelView: View {
                     .lineLimit(1)
             }
 
-            if showsReconnectButton {
-                Button {
-                    appState.reconnectIfConfigured()
-                } label: {
-                    Label("Reconnect", systemImage: "arrow.clockwise")
-                }
-                .disabled(!appState.configuration.isComplete)
-            }
-
             Spacer()
 
             if pictureInPictureState.isShowing {
@@ -177,26 +168,37 @@ struct MenuPanelView: View {
                     pictureInPictureState.dismiss()
                 } label: {
                     Label("Return Picture in Picture to this window", systemImage: "pip.exit")
+                        .labelStyle(.iconOnly)
                 }
                 .help(L10n.string("Return Picture in Picture to this window"))
             }
-
-            CheckForUpdatesButton(updater: updater)
 
             Button {
                 onOpenSettings()
             } label: {
                 Label("Settings", systemImage: "gearshape")
+                    .labelStyle(.iconOnly)
             }
             .keyboardShortcut(",", modifiers: .command)
+            .help(L10n.string("Settings"))
 
-            Button {
-                NSApp.terminate(nil)
+            Menu {
+                CheckForUpdatesButton(updater: updater)
+                Divider()
+                Button {
+                    NSApp.terminate(nil)
+                } label: {
+                    Label("Quit", systemImage: "power")
+                }
             } label: {
-                Label("Quit", systemImage: "power")
+                Label("More options", systemImage: "ellipsis")
+                    .labelStyle(.iconOnly)
             }
+            .menuIndicator(.hidden)
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(L10n.string("More options"))
         }
-        .labelStyle(.iconOnly)
         .buttonStyle(.borderless)
     }
 
@@ -210,6 +212,15 @@ struct MenuPanelView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if showsReconnectButton {
+                Spacer(minLength: 0)
+                Button("Reconnect Printer") {
+                    appState.reconnectIfConfigured()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -76,17 +76,7 @@ struct StatusSummaryView: View {
                 AlertBannerView(alert: alert)
             }
 
-            LazyVGrid(columns: metricColumns, spacing: 10) {
-                nozzleMetric
-                BedChamberMetricView(
-                    bedTemperature: temperature(status.bedTemperature),
-                    bedTargetTemperature: temperature(status.targetBedTemperature),
-                    chamberTemperature: status.chamberTemperature.map { temperature($0) },
-                    chamberTargetTemperature: status.chamberTemperature.map { _ in
-                        temperature(status.targetChamberTemperature)
-                    }
-                )
-            }
+            temperatureStrip
         }
     }
 
@@ -97,13 +87,6 @@ struct StatusSummaryView: View {
         case .failed, .unavailable:
             false
         }
-    }
-
-    private var metricColumns: [GridItem] {
-        [
-            GridItem(.flexible(), spacing: 10),
-            GridItem(.flexible(), spacing: 10)
-        ]
     }
 
     private var statusDetail: String? {
@@ -167,6 +150,29 @@ struct StatusSummaryView: View {
         return L10n.format("%@ · Estimated completion: %@", remaining, dateAndTime)
     }
 
+    private var temperatureStrip: some View {
+        HStack(spacing: 0) {
+            nozzleMetric
+                .frame(minWidth: status.hasDualNozzleTemperatures ? 148 : 110)
+            Divider()
+                .accessibilityHidden(true)
+            MetricView(title: "Bed", value: temperature(status.bedTemperature))
+                .help(L10n.format("Target: %@", temperature(status.targetBedTemperature)))
+
+            if let chamberTemperature = status.chamberTemperature {
+                Divider()
+                    .accessibilityHidden(true)
+                MetricView(title: "Chamber temperature", value: temperature(chamberTemperature))
+                    .help(L10n.format("Target: %@", temperature(status.targetChamberTemperature)))
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 9)
+        .overlay(alignment: .top) { Divider() }
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityElement(children: .contain)
+    }
+
     @ViewBuilder
     private var nozzleMetric: some View {
         if status.hasDualNozzleTemperatures {
@@ -178,8 +184,8 @@ struct StatusSummaryView: View {
             )
         } else {
             let nozzleTemperature = nozzleTemperature(status.nozzleTemperature, target: status.targetNozzleTemperature)
-            NozzleMetricView(specification: status.nozzleSpecification, temperature: nozzleTemperature)
-                .help(nozzleTemperature.helpText)
+            MetricView(title: "Nozzle", value: nozzleTemperature.currentText, valueColor: nozzleTemperature.color)
+                .help([status.nozzleSpecification?.title, nozzleTemperature.helpText].compactMap { $0 }.joined(separator: "\n"))
         }
     }
 
@@ -427,9 +433,11 @@ private struct AMSUnitRowView: View {
                     }
                     ForEach(0..<placeholderSlotCount, id: \.self) { _ in
                         Color.clear
-                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityHidden(true)
                     }
                 }
+                .accessibilityElement(children: .contain)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
@@ -520,85 +528,113 @@ private struct AMSUnitStatusLine: View {
 
 private struct AMSSlotView: View {
     let slot: AMSSlotStatus
-    @State private var activePulse = false
 
     var body: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(slotColor)
-                .frame(width: 10, height: 10)
-                .overlay {
-                    Circle()
-                        .stroke(slotColorIsDark ? .white.opacity(0.45) : .secondary.opacity(0.45), lineWidth: 0.5)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 3) {
+                Text(slot.index + 1, format: .number)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                if slot.isActive {
+                    Spacer(minLength: 0)
+                    Text("In use")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.primary)
                 }
+            }
+            .font(.caption2)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
 
-            Text(slot.material ?? "--")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(
-                    slot.material == nil ? .tertiary : (slot.isActive ? .primary : .secondary)
-                )
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            HStack(spacing: 5) {
+                if let colorHex = slot.colorHex, let color = Color(hexRGB: colorHex) {
+                    Circle()
+                        .fill(color)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(Color.isDark(hexRGB: colorHex) ? .white.opacity(0.45) : .secondary.opacity(0.45), lineWidth: 0.5)
+                        }
+                        .frame(width: 9, height: 9)
+                }
+                Text(materialName)
+                    .foregroundStyle(hasFilament ? .primary : .secondary)
+            }
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+
+            Group {
+                if hasFilament, let percent = slot.remainingPercent {
+                    GeometryReader { proxy in
+                        Capsule()
+                            .fill(.quaternary)
+                            .overlay(alignment: .leading) {
+                                Capsule()
+                                    .fill(.secondary)
+                                    .frame(width: proxy.size.width * CGFloat(percent) / 100)
+                            }
+                    }
+                    .frame(height: 3)
+                } else if hasFilament {
+                    Text("Remaining unknown")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Color.clear
+                        .frame(height: 3)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 12, alignment: .leading)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
         }
-        .frame(maxWidth: .infinity, minHeight: 34)
-        .padding(.horizontal, 6)
-        .background {
-            AMSSlotProgressBackground(
-                colorHex: slot.colorHex,
-                percent: displayRemainingPercent,
-                isActive: slot.isActive
-            )
-        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .overlay {
             RoundedRectangle(cornerRadius: 7)
-                .stroke(
-                    slot.isActive ? Color.accentColor.opacity(activePulse ? 1 : 0.62) : Color.clear,
-                    lineWidth: slot.isActive ? (activePulse ? 2.2 : 1.5) : 0
-                )
-        }
-        .shadow(
-            color: slot.isActive ? Color.accentColor.opacity(activePulse ? 0.44 : 0.18) : .clear,
-            radius: slot.isActive ? (activePulse ? 7 : 2) : 0
-        )
-        .animation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true), value: activePulse)
-        .onAppear {
-            activePulse = true
+                .strokeBorder(slot.isActive ? Color.accentColor : Color.secondary.opacity(0.22), lineWidth: slot.isActive ? 1.5 : 1)
         }
         .help(helpText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.format("Slot %d", slot.index + 1))
+        .accessibilityValue(accessibilityValue.joined(separator: ", "))
     }
 
-    private var slotColor: Color {
-        guard let colorHex = slot.colorHex,
-              let color = Color(hexRGB: colorHex) else {
-            return .clear
-        }
-        return color
+    private var hasFilament: Bool {
+        slot.material != nil || slot.colorHex != nil || slot.name != nil
     }
 
-    private var slotColorIsDark: Bool {
-        guard let colorHex = slot.colorHex else {
-            return false
-        }
-        return Color.isDark(hexRGB: colorHex)
+    private var materialName: String {
+        slot.material ?? slot.name ?? L10n.string(hasFilament ? "Unknown" : "Empty")
     }
 
-    private var displayRemainingPercent: Int? {
-        if let remainingPercent = slot.remainingPercent {
-            return remainingPercent
+    private var remainingText: String? {
+        guard hasFilament else { return nil }
+        return slot.remainingPercent.map { L10n.format("Remaining: %d%%", $0) } ?? L10n.string("Remaining unknown")
+    }
+
+    private var accessibilityValue: [String] {
+        var parts = [materialName]
+        if slot.isActive {
+            parts.append(L10n.string("In use"))
         }
-        if slot.material != nil || slot.colorHex != nil {
-            return 100
+        if let remainingText {
+            parts.append(remainingText)
         }
-        return nil
+        return parts
     }
 
     private var helpText: String {
         var lines: [String] = [L10n.format("Slot %d", slot.index + 1)]
-        lines.append(L10n.format("Material: %@", slot.material ?? L10n.string("Empty")))
+        lines.append(L10n.format("Material: %@", materialName))
+        if slot.isActive {
+            lines.append(L10n.string("In use"))
+        }
         append(L10n.string("Series"), slot.subBrands, to: &lines)
         append(L10n.string("Color"), slot.colorHex.map { "#\($0)" }, to: &lines)
-        if let remainingPercent = slot.remainingPercent {
-            lines.append(L10n.format("Remaining: %d%%", remainingPercent))
+        if let remainingText {
+            lines.append(remainingText)
         }
         if let remainingWeight = slot.remainingWeight {
             lines.append(L10n.format("Estimated remaining weight: %@ g", remainingWeight.formatted(.number.precision(.fractionLength(0)))))
@@ -627,63 +663,6 @@ private struct AMSSlotView: View {
             return
         }
         lines.append("\(title): \(value)")
-    }
-}
-
-private struct AMSSlotProgressBackground: View {
-    let colorHex: String?
-    let percent: Int?
-    let isActive: Bool
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        ZStack(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 7)
-                .fill(isActive ? Color.accentColor.opacity(0.16) : Color(NSColor.quaternaryLabelColor))
-
-            if let percent {
-                GeometryReader { proxy in
-                    let width = proxy.size.width * CGFloat(percent) / 100
-                    RoundedRectangle(cornerRadius: 7)
-                        .fill(progressColor.opacity(progressOpacity))
-                    .frame(width: width)
-                    .frame(maxHeight: .infinity, alignment: .leading)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 7))
-            }
-        }
-    }
-
-    private var progressColor: Color {
-        guard let colorHex else {
-            return .accentColor
-        }
-        if Color.isNeutralGray(hexRGB: colorHex) {
-            return Color(white: 0.82)
-        }
-        guard let color = Color(hexRGB: colorHex) else {
-            return .accentColor
-        }
-        return color
-    }
-
-    private var progressOpacity: Double {
-        switch colorScheme {
-        case .dark:
-            if let colorHex, Color.isDark(hexRGB: colorHex) {
-                return isActive ? 0.64 : 0.52
-            }
-            if let colorHex,
-               Color.isLight(hexRGB: colorHex) || Color.isNeutralGray(hexRGB: colorHex) {
-                return isActive ? 0.20 : 0.18
-            }
-            return isActive ? 0.22 : 0.26
-        case .light:
-            return isActive ? 0.30 : 0.24
-        @unknown default:
-            return isActive ? 0.24 : 0.22
-        }
     }
 }
 
@@ -757,31 +736,6 @@ private extension Color {
         let blue = Double(value & 0xFF)
         return (0.299 * red + 0.587 * green + 0.114 * blue) < 80
     }
-
-    static func isNeutralGray(hexRGB: String) -> Bool {
-        guard hexRGB.count == 6,
-              let value = UInt32(hexRGB, radix: 16) else {
-            return false
-        }
-        let red = Double((value >> 16) & 0xFF)
-        let green = Double((value >> 8) & 0xFF)
-        let blue = Double(value & 0xFF)
-        let maxChannel = max(red, green, blue)
-        let minChannel = min(red, green, blue)
-        let brightness = (0.299 * red + 0.587 * green + 0.114 * blue)
-        return maxChannel - minChannel < 18 && brightness > 80 && brightness < 190
-    }
-
-    static func isLight(hexRGB: String) -> Bool {
-        guard hexRGB.count == 6,
-              let value = UInt32(hexRGB, radix: 16) else {
-            return false
-        }
-        let red = Double((value >> 16) & 0xFF)
-        let green = Double((value >> 8) & 0xFF)
-        let blue = Double(value & 0xFF)
-        return (0.299 * red + 0.587 * green + 0.114 * blue) > 210
-    }
 }
 
 private struct CoverImageView: View {
@@ -837,19 +791,17 @@ private struct MetricView: View {
             Text(title)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             Text(value)
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(valueColor)
-                .lineLimit(2)
+                .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-        .frame(
-            maxWidth: .infinity,
-            minHeight: MetricCardLayout.minimumContentHeight,
-            alignment: .leading
-        )
-        .padding(10)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -875,29 +827,6 @@ private struct DynamicMetricView: View {
         )
         .padding(10)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-    }
-}
-
-private struct BedChamberMetricView: View {
-    let bedTemperature: String
-    let bedTargetTemperature: String
-    let chamberTemperature: String?
-    let chamberTargetTemperature: String?
-
-    @ViewBuilder
-    var body: some View {
-        if let chamberTemperature {
-            HStack(spacing: 6) {
-                MetricView(title: "Bed", value: bedTemperature)
-                    .help(L10n.format("Target: %@", bedTargetTemperature))
-
-                MetricView(title: "Chamber temperature", value: chamberTemperature)
-                    .help(L10n.format("Target: %@", chamberTargetTemperature ?? "--"))
-            }
-        } else {
-            MetricView(title: "Bed", value: bedTemperature)
-                .help(L10n.format("Target: %@", bedTargetTemperature))
-        }
     }
 }
 
@@ -991,34 +920,6 @@ private struct FanMetricView: View {
     }
 }
 
-private struct NozzleMetricView: View {
-    let specification: NozzleSpecification?
-    let temperature: NozzleTemperatureMetric
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(nozzleTitle(specification?.title))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-
-            Text(temperature.currentText)
-                .foregroundStyle(temperature.color)
-                .font(.callout.monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-        }
-        .frame(
-            maxWidth: .infinity,
-            minHeight: MetricCardLayout.minimumContentHeight,
-            alignment: .leading
-        )
-        .padding(10)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-    }
-}
-
 private struct DualNozzleMetricView: View {
     let leftSpecification: NozzleSpecification?
     let leftTemperature: NozzleTemperatureMetric
@@ -1027,14 +928,9 @@ private struct DualNozzleMetricView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(nozzleTitle(NozzleSpecification.combinedTitle(
-                left: leftSpecification,
-                right: rightSpecification
-            )))
+            Text("Nozzle")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
 
             HStack(spacing: 3) {
                 Text(L10n.string("Left"))
@@ -1052,13 +948,9 @@ private struct DualNozzleMetricView: View {
             .lineLimit(1)
             .minimumScaleFactor(0.65)
         }
-        .frame(
-            maxWidth: .infinity,
-            minHeight: MetricCardLayout.minimumContentHeight,
-            alignment: .leading
-        )
-        .padding(10)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
         .help(helpText)
     }
 
@@ -1086,13 +978,6 @@ private struct DualNozzleMetricView: View {
         }
         return L10n.format(key, TemperatureText.string(target))
     }
-}
-
-private func nozzleTitle(_ specificationTitle: String?) -> String {
-    guard let specificationTitle else {
-        return L10n.string("Nozzle")
-    }
-    return L10n.format("%@ nozzle", specificationTitle)
 }
 
 struct VideoPreviewView: View {

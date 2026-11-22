@@ -26,211 +26,203 @@ final class PictureInPicturePresentationState: ObservableObject {
 struct NativeVideoPreviewView: View {
     let url: URL?
 
-    var body: some View {
-        NativeVideoStreamSurface(
-            url: url,
-            showFloatingButton: true
-        )
-    }
-}
-
-private struct NativeVideoStreamSurface: View {
-    let url: URL?
-    let showFloatingButton: Bool
-
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var floatingVideoWindowController = FloatingVideoWindowController.shared
     @StateObject private var streamState = VideoStreamState()
-    @State private var isHoveringFloatingWindow = false
+    @State private var isHoveringVideo = false
+    @State private var presentationError: String?
+    @FocusState private var focusedControl: VideoControl?
     private let staleFrameCheckTimer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
-    private var cornerRadius: CGFloat {
-        showFloatingButton ? 8 : FloatingVideoWindowController.cornerRadius
+
+    private enum VideoControl: Hashable {
+        case reconnect, fullScreen, pictureInPicture
     }
-    private var effectiveURL: URL? {
-        url
-    }
-    private var controlButtonSize: CGFloat {
-        showFloatingButton ? 28 : 34
-    }
-    private var controlIconSize: CGFloat {
-        showFloatingButton ? 12 : 13
-    }
-    private var controlPadding: CGFloat {
-        showFloatingButton ? 8 : 14
-    }
-    private var previewHeight: CGFloat? {
-        guard showFloatingButton else {
-            return nil
-        }
-        return floatingVideoWindowController.isShowing ? 0 : 191
-    }
+
+    private var isFloating: Bool { floatingVideoWindowController.isShowing }
+    private var showsCompactStatus: Bool { url == nil || streamState.prefersCompactStatus }
+    private var showsSecondaryControls: Bool { isHoveringVideo || focusedControl != nil }
 
     var body: some View {
         ZStack {
-            if let effectiveURL {
-                NativeVideoLayerView(url: effectiveURL, reconnectID: floatingVideoWindowController.videoReconnectGeneration, onFrame: {
-                    streamState.setHasVideo()
-                }) { message in
-                    streamState.setErrorMessage(message)
-                }
+            if let url {
+                NativeVideoLayerView(
+                    url: url,
+                    reconnectID: floatingVideoWindowController.videoReconnectGeneration,
+                    onFrame: streamState.setHasVideo,
+                    onError: streamState.setErrorMessage,
+                    onPresentationError: { presentationError = $0 }
+                )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
+                .frame(height: isFloating || showsCompactStatus ? 0 : nil)
+                .accessibilityHidden(true)
             }
 
-            if let errorMessage = streamState.errorMessage {
-                placeholder(icon: "video.slash", text: errorMessage)
-            } else if effectiveURL != nil, !streamState.hasVideo {
-                VStack(spacing: 8) {
-                    ProgressView()
-                    Text(L10n.string("Connecting video..."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            if !isFloating {
+                if showsCompactStatus {
+                    statusRow
+                        .padding(.vertical, 7)
+                } else {
+                    previewOverlay
                 }
-            } else if url == nil {
-                placeholder(icon: "video.slash", text: L10n.string("Video preview is unavailable."))
-            }
-
-            if streamState.isWaitingForFrame && effectiveURL != nil && streamState.errorMessage == nil && !floatingVideoWindowController.isShowing {
-                ProgressView()
-                    .controlSize(.small)
-                    .padding(8)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
-            }
-
-            if effectiveURL != nil {
-                VStack {
-                    HStack(spacing: 8) {
-                        Spacer()
-                        if !showFloatingButton {
-                            floatingCloseButton
-                        }
-                        videoReconnectButton
-                        if streamState.hasVideo && showFloatingButton && !floatingVideoWindowController.isShowing {
-                            openFullScreenButton
-                            openFloatingButton
-                        }
-                    }
-                    Spacer()
-                }
-                .padding(controlPadding)
-                .opacity(isHoveringFloatingWindow ? 1 : 0)
-                .animation(.easeOut(duration: 0.16), value: isHoveringFloatingWindow)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .frame(height: previewHeight)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: cornerRadius))
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
-        .animation(.easeInOut(duration: 0.2), value: previewHeight)
-        .onHover { hovering in
-            isHoveringFloatingWindow = hovering
+        .frame(maxWidth: .infinity)
+        .frame(height: isFloating ? 0 : (showsCompactStatus ? nil : 191))
+        .background {
+            if !isFloating && !showsCompactStatus {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(.quaternary)
+            }
         }
-        .onChange(of: effectiveURL) {
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .onHover { isHoveringVideo = $0 }
+        .onChange(of: url) {
+            presentationError = nil
             streamState.reset()
         }
         .onChange(of: floatingVideoWindowController.videoReconnectGeneration) {
-            streamState.reset()
+            presentationError = nil
+            streamState.reset(keepingPreview: true)
         }
         .onReceive(staleFrameCheckTimer) { now in
-            let shouldReconnect = streamState.updateWaitingForFrame(now: now, isActive: effectiveURL != nil)
-            if shouldReconnect {
+            if streamState.updateWaitingForFrame(now: now, isActive: url != nil) {
                 floatingVideoWindowController.reconnectVideo()
             }
         }
     }
 
-    private func placeholder(icon: String, text: String) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.title2)
-                .foregroundStyle(.secondary)
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button {
-                floatingVideoWindowController.reconnectVideo()
-            } label: {
-                Label("Reconnect", systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(.bordered)
-        }
-    }
+    private var previewOverlay: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.clear
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
 
-    private var floatingCloseButton: some View {
-        floatingControlButton(
-            systemName: "xmark",
-            accessibilityLabel: L10n.string("Close Floating Video")
-        ) {
-            FloatingVideoWindowController.shared.dismiss()
-        }
-    }
-
-    private var videoReconnectButton: some View {
-        floatingControlButton(
-            systemName: "arrow.clockwise",
-            accessibilityLabel: L10n.string("Reconnect Video")
-        ) {
-            floatingVideoWindowController.reconnectVideo()
-        }
-    }
-
-    private var openFloatingButton: some View {
-        floatingControlButton(
-            systemName: "pip.enter",
-            accessibilityLabel: L10n.string("Open Floating Video")
-        ) {
-            guard url != nil else {
-                return
-            }
-            FloatingVideoWindowController.shared.toggle(url: url)
-        }
-    }
-
-    private var openFullScreenButton: some View {
-        floatingControlButton(
-            systemName: "arrow.up.left.and.arrow.down.right",
-            accessibilityLabel: L10n.string("Enter Full Screen")
-        ) {
-            floatingVideoWindowController.showFullScreen(url: url)
-        }
-    }
-
-    private func floatingControlButton(
-        systemName: String,
-        accessibilityLabel: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button {
-            action()
-        } label: {
-            Image(systemName: systemName)
-                .font(.system(size: controlIconSize, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: controlButtonSize, height: controlButtonSize)
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay {
-                    Circle()
-                        .stroke(.white.opacity(0.28), lineWidth: 1)
+            if streamState.errorMessage != nil {
+                statusRow
+                    .padding(12)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    .padding(12)
+                    .frame(maxHeight: .infinity)
+            } else {
+                if !streamState.hasVideo || streamState.isWaitingForFrame {
+                    ProgressView()
+                        .controlSize(.small)
+                        .padding(8)
+                        .background(.regularMaterial, in: Circle())
+                        .accessibilityLabel(Text("Connecting video..."))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+
+                HStack(spacing: 6) {
+                    HStack(spacing: 6) {
+                        if streamState.hasVideo {
+                            controlButton(.fullScreen, symbol: "arrow.up.left.and.arrow.down.right", label: "Enter Full Screen") {
+                                floatingVideoWindowController.showFullScreen(url: url)
+                            }
+                        }
+                        controlButton(.reconnect, symbol: "arrow.clockwise", label: "Reconnect Video") {
+                            floatingVideoWindowController.reconnectVideo()
+                        }
+                    }
+                    .opacity(showsSecondaryControls ? 1 : 0)
+                    .accessibilityHidden(!showsSecondaryControls)
+                    .allowsHitTesting(showsSecondaryControls)
+
+                    if streamState.hasVideo {
+                        controlButton(.pictureInPicture, symbol: "pip.enter", label: "Open Floating Video") {
+                            presentationError = nil
+                            floatingVideoWindowController.toggle(url: url)
+                        }
+                        .contextMenu {
+                            Button("Enter Full Screen") { floatingVideoWindowController.showFullScreen(url: url) }
+                            Button("Reconnect Video") { floatingVideoWindowController.reconnectVideo() }
+                        }
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: showsSecondaryControls)
+                .padding(8)
+            }
+
+            if let presentationError, streamState.hasVideo, streamState.errorMessage == nil {
+                Text(presentationError)
+                    .font(.caption)
+                    .padding(6)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                    .padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var statusRow: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                if url != nil && streamState.errorMessage == nil {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Connecting video...")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Label("Camera unavailable", systemImage: "video.slash")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 0)
+
+                if url != nil && streamState.errorMessage != nil {
+                    Button("Reconnect Video") {
+                        floatingVideoWindowController.reconnectVideo()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+            }
+
+            if let errorMessage = streamState.errorMessage {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func controlButton(_ control: VideoControl, symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 28, height: 28)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
+        .focused($focusedControl, equals: control)
+        .accessibilityLabel(L10n.string(label))
+        .help(L10n.string(label))
     }
 }
 
 @MainActor
-private final class VideoStreamState: ObservableObject {
+final class VideoStreamState: ObservableObject {
     private static let staleFrameReconnectInterval: TimeInterval = 1
 
     @Published private(set) var errorMessage: String?
     @Published private(set) var hasVideo = false
     @Published private(set) var isWaitingForFrame = false
+    @Published private(set) var prefersCompactStatus = false
+    private var hasPresentedFrame = false
     private var lastFrameTime: Date?
     private var didRequestAutomaticReconnect = false
 
     func setHasVideo() {
+        hasPresentedFrame = true
+        if prefersCompactStatus {
+            prefersCompactStatus = false
+        }
         if !hasVideo {
             hasVideo = true
         }
@@ -245,12 +237,25 @@ private final class VideoStreamState: ObservableObject {
     }
 
     func setErrorMessage(_ message: String?) {
+        if message != nil {
+            if !hasPresentedFrame {
+                prefersCompactStatus = true
+            }
+            if hasVideo {
+                hasVideo = false
+            }
+            lastFrameTime = nil
+        }
         if errorMessage != message {
             errorMessage = message
         }
     }
 
-    func reset() {
+    func reset(keepingPreview: Bool = false) {
+        if !keepingPreview {
+            hasPresentedFrame = false
+            prefersCompactStatus = false
+        }
         hasVideo = false
         isWaitingForFrame = false
         lastFrameTime = nil
@@ -413,6 +418,7 @@ private struct NativeVideoLayerView: NSViewRepresentable {
     let reconnectID: Int
     let onFrame: () -> Void
     let onError: (String?) -> Void
+    let onPresentationError: (String) -> Void
 
     func makeNSView(context: Context) -> VideoHostContainerView {
         let containerView = VideoHostContainerView()
@@ -430,7 +436,7 @@ private struct NativeVideoLayerView: NSViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onError: onError)
+        Coordinator(onError: onError, onPresentationError: onPresentationError)
     }
 
     static func dismantleNSView(_ nsView: VideoHostContainerView, coordinator: Coordinator) {
@@ -439,8 +445,10 @@ private struct NativeVideoLayerView: NSViewRepresentable {
 
     final class Coordinator: NSObject, AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
         private let onError: (String?) -> Void
+        private let onPresentationError: (String) -> Void
         private weak var view: VideoLayerHostView?
         private var client: NativeRTSPVideoClient?
+        private var streamRevision = 0
         private var pictureInPictureSource: PictureInPictureSourceWindow?
         private var pictureInPictureController: AVPictureInPictureController?
         private var fullScreenSource: FullScreenVideoSourceWindow?
@@ -455,8 +463,9 @@ private struct NativeVideoLayerView: NSViewRepresentable {
         private var isTearingDown = false
         private var needsPictureInPictureLayoutRefreshAfterNextFrame = false
 
-        init(onError: @escaping (String?) -> Void) {
+        init(onError: @escaping (String?) -> Void, onPresentationError: @escaping (String) -> Void) {
             self.onError = onError
+            self.onPresentationError = onPresentationError
             super.init()
         }
 
@@ -511,22 +520,26 @@ private struct NativeVideoLayerView: NSViewRepresentable {
             guard let view else {
                 return
             }
+            let revision = streamRevision
             let client = NativeRTSPVideoClient(
                 url: url,
                 displayLayer: view.displayLayer,
                 onFrame: { [weak self] in
+                    guard let self, self.streamRevision == revision else { return }
                     onFrame()
                     FloatingVideoWindowController.shared.restorePictureInPictureIfNeeded()
-                    self?.refreshPictureInPictureLayoutAfterFrameIfNeeded()
+                    self.refreshPictureInPictureLayoutAfterFrameIfNeeded()
                 },
                 onConnected: { [weak self] in
                     DispatchQueue.main.async {
-                        self?.refreshPictureInPictureLayoutAfterReconnectIfNeeded()
+                        guard let self, self.streamRevision == revision else { return }
+                        self.refreshPictureInPictureLayoutAfterReconnectIfNeeded()
                     }
                 }
             ) { [weak self] message in
                 DispatchQueue.main.async {
-                    self?.onError(message)
+                    guard let self, self.streamRevision == revision else { return }
+                    self.onError(message)
                 }
             }
             self.client = client
@@ -546,6 +559,7 @@ private struct NativeVideoLayerView: NSViewRepresentable {
         }
 
         private func stopStream() {
+            streamRevision += 1
             client?.stop()
             client = nil
         }
@@ -585,13 +599,13 @@ private struct NativeVideoLayerView: NSViewRepresentable {
         func startPictureInPicture(reportUnavailable: Bool = true) -> Bool {
             guard let pictureInPictureController else {
                 if reportUnavailable {
-                    onError(L10n.string("Picture in Picture is unavailable."))
+                    onPresentationError(L10n.string("Picture in Picture is unavailable."))
                 }
                 return false
             }
             guard pictureInPictureController.isPictureInPicturePossible else {
                 if reportUnavailable {
-                    onError(L10n.string("Picture in Picture is not ready yet."))
+                    onPresentationError(L10n.string("Picture in Picture is not ready yet."))
                 }
                 return false
             }
@@ -663,7 +677,7 @@ private struct NativeVideoLayerView: NSViewRepresentable {
             FloatingVideoWindowController.shared.pictureInPictureDidFailToStart()
             restorePictureInPictureWorkaround()
             startDesiredStreamIfNeeded()
-            onError(error.localizedDescription)
+            onPresentationError(error.localizedDescription)
         }
 
         func pictureInPictureController(

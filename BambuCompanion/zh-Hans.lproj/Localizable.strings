@@ -97,6 +97,11 @@
 "Quit" = "退出";
 "Reconnect" = "重新连接";
 "Reconnect Video" = "重新连接视频";
+"Reconnect Printer" = "重连打印机";
+"Camera unavailable" = "摄像头不可用";
+"More options" = "更多操作";
+"In use" = "使用中";
+"Remaining unknown" = "余量未知";
 "Return Picture in Picture to this window" = "收回画中画到此窗口";
 "Remaining: %d%%" = "剩余：%d%%";
 "Right target: %@" = "右喷嘴目标：%@";

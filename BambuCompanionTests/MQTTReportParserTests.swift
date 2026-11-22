@@ -5,6 +5,39 @@ import AppKit
 
 @MainActor
 final class VideoPresentationTests: XCTestCase {
+    func testInitialVideoFailureStaysCompactUntilFirstFrame() {
+        let state = VideoStreamState()
+
+        XCTAssertFalse(state.prefersCompactStatus)
+        state.setErrorMessage("Camera unavailable")
+        XCTAssertTrue(state.prefersCompactStatus)
+
+        state.reset(keepingPreview: true)
+        state.setErrorMessage(nil)
+        XCTAssertTrue(state.prefersCompactStatus)
+
+        state.setHasVideo()
+        XCTAssertTrue(state.hasVideo)
+        XCTAssertFalse(state.prefersCompactStatus)
+    }
+
+    func testEstablishedVideoKeepsItsSizeAcrossRetriesUntilTheSourceChanges() {
+        let state = VideoStreamState()
+
+        state.setHasVideo()
+        state.setErrorMessage("The stream stopped")
+        XCTAssertFalse(state.hasVideo)
+        XCTAssertFalse(state.prefersCompactStatus)
+
+        state.reset(keepingPreview: true)
+        state.setErrorMessage("Still reconnecting")
+        XCTAssertFalse(state.prefersCompactStatus)
+
+        state.reset()
+        state.setErrorMessage("New camera unavailable")
+        XCTAssertTrue(state.prefersCompactStatus)
+    }
+
     func testFullScreenLayoutDoesNotResizeLayerReturnedToPreview() {
         let preview = VideoLayerHostView(frame: NSRect(x: 0, y: 0, width: 340, height: 191))
         let fullScreenHost = FullScreenVideoHostView(frame: NSRect(x: 0, y: 0, width: 1920, height: 1080))
