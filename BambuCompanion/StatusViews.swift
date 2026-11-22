@@ -529,43 +529,33 @@ private struct AMSUnitStatusLine: View {
 private struct AMSSlotView: View {
     let slot: AMSSlotStatus
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-                if let colorHex = slot.colorHex, let color = Color(hexRGB: colorHex) {
-                    Circle()
-                        .fill(color)
-                        .overlay {
-                            Circle()
-                                .strokeBorder(Color.isDark(hexRGB: colorHex) ? .white.opacity(0.45) : .secondary.opacity(0.45), lineWidth: 0.5)
-                        }
-                        .frame(width: 7, height: 7)
-                }
-                Text(materialName)
-                    .foregroundStyle(hasFilament ? .primary : .secondary)
-            }
-            .font(.caption.weight(.semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
+    @Environment(\.colorScheme) private var colorScheme
 
-            HStack(spacing: 4) {
-                if slot.isActive {
-                    Text("In use")
-                        .fontWeight(.semibold)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                remainingIndicator
+    var body: some View {
+        HStack(spacing: 5) {
+            if let filamentColor {
+                Circle()
+                    .fill(filamentColor)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(isDarkFilament ? .white.opacity(0.45) : .secondary.opacity(0.45), lineWidth: 0.5)
+                    }
+                    .frame(width: 10, height: 10)
             }
-            .font(.caption2)
-            .frame(maxWidth: .infinity, minHeight: 12, alignment: .leading)
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
+            Text(hasFilament ? materialName : "--")
+                .foregroundStyle(slot.isActive ? .primary : .secondary)
         }
+        .font(.caption2.weight(.semibold))
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
         .padding(.horizontal, 6)
-        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 34)
+        .background { slotBackground }
         .overlay {
-            RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(slot.isActive ? Color.accentColor : Color.secondary.opacity(0.22), lineWidth: slot.isActive ? 1.5 : 1)
+            if slot.isActive {
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(Color.accentColor, lineWidth: 1.5)
+            }
         }
         .help(helpText)
         .accessibilityElement(children: .ignore)
@@ -573,29 +563,29 @@ private struct AMSSlotView: View {
         .accessibilityValue(accessibilityValue.joined(separator: ", "))
     }
 
-    @ViewBuilder
-    private var remainingIndicator: some View {
-        if hasFilament, let percent = slot.remainingPercent {
-            GeometryReader { proxy in
-                Capsule()
-                    .fill(.quaternary)
-                    .overlay(alignment: .leading) {
-                        Capsule()
-                            .fill(.secondary)
+    private var slotBackground: some View {
+        let shape = RoundedRectangle(cornerRadius: 7)
+        let baseColor = slot.isActive ? Color.accentColor.opacity(0.16) : Color(NSColor.quaternaryLabelColor)
+        return shape
+            .fill(baseColor)
+            .overlay(alignment: .leading) {
+                if hasFilament, let percent = slot.remainingPercent {
+                    GeometryReader { proxy in
+                        Rectangle()
+                            .fill((filamentColor ?? .accentColor).opacity(colorScheme == .dark && isDarkFilament ? 0.52 : 0.25))
                             .frame(width: proxy.size.width * CGFloat(percent) / 100)
                     }
+                }
             }
-            .frame(height: 3)
-        } else if hasFilament {
-            if slot.isActive {
-                Image(systemName: "questionmark.circle")
-                    .help(L10n.string("Remaining unknown"))
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("Remaining unknown")
-                    .foregroundStyle(.secondary)
-            }
-        }
+            .clipShape(shape)
+    }
+
+    private var filamentColor: Color? {
+        slot.colorHex.flatMap { Color(hexRGB: $0) }
+    }
+
+    private var isDarkFilament: Bool {
+        slot.colorHex.map { Color.isDark(hexRGB: $0) } ?? false
     }
 
     private var hasFilament: Bool {
