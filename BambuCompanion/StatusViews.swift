@@ -76,7 +76,7 @@ struct StatusSummaryView: View {
                 AlertBannerView(alert: alert)
             }
 
-            temperatureStrip
+            TemperaturePanel(status: status)
         }
     }
 
@@ -149,62 +149,63 @@ struct StatusSummaryView: View {
         let dateAndTime = completion.formatted(date: .abbreviated, time: .shortened)
         return L10n.format("%@ · Estimated completion: %@", remaining, dateAndTime)
     }
+}
 
-    private var temperatureStrip: some View {
+private struct TemperaturePanel: View {
+    let status: PrinterStatus
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 0) {
-                nozzleMetric
-                    .frame(minWidth: status.hasDualNozzleTemperatures ? 148 : 110)
-                Divider()
-                    .accessibilityHidden(true)
-                MetricView(title: "Bed", value: temperature(status.bedTemperature))
-                    .help(L10n.format("Target: %@", temperature(status.targetBedTemperature)))
+            HStack(alignment: .top, spacing: 8) {
+                nozzleReadings
+                TemperatureReading(
+                    title: L10n.string("Bed"),
+                    current: status.bedTemperature,
+                    target: status.targetBedTemperature
+                )
 
                 if let chamberTemperature = status.chamberTemperature {
-                    Divider()
-                        .accessibilityHidden(true)
-                    MetricView(title: "Chamber temperature", value: temperature(chamberTemperature))
-                        .help(L10n.format("Target: %@", temperature(status.targetChamberTemperature)))
+                    TemperatureReading(
+                        title: L10n.string("Chamber temperature"),
+                        current: chamberTemperature,
+                        target: status.targetChamberTemperature
+                    )
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
 
             if status.fans.hasVisibleValue || status.airductMode != nil {
                 FanStatusLine(fans: status.fans, airductMode: status.airductMode)
-                    .padding(.horizontal, 8)
             }
         }
-        .padding(.vertical, 9)
-        .overlay(alignment: .top) { Divider() }
-        .overlay(alignment: .bottom) { Divider() }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
-    private var nozzleMetric: some View {
+    private var nozzleReadings: some View {
         if status.hasDualNozzleTemperatures {
-            DualNozzleMetricView(
-                leftSpecification: status.leftNozzleSpecification,
-                leftTemperature: nozzleTemperature(status.leftNozzleTemperature, target: status.targetLeftNozzleTemperature),
-                rightSpecification: status.rightNozzleSpecification,
-                rightTemperature: nozzleTemperature(status.rightNozzleTemperature, target: status.targetRightNozzleTemperature)
+            TemperatureReading(
+                title: L10n.string("Left nozzle"),
+                current: status.leftNozzleTemperature,
+                target: status.targetLeftNozzleTemperature,
+                specification: status.leftNozzleSpecification
+            )
+            TemperatureReading(
+                title: L10n.string("Right nozzle"),
+                current: status.rightNozzleTemperature,
+                target: status.targetRightNozzleTemperature,
+                specification: status.rightNozzleSpecification
             )
         } else {
-            let nozzleTemperature = nozzleTemperature(status.nozzleTemperature, target: status.targetNozzleTemperature)
-            MetricView(title: "Nozzle", value: nozzleTemperature.currentText, valueColor: nozzleTemperature.color)
-                .help([status.nozzleSpecification?.title, nozzleTemperature.helpText].compactMap { $0 }.joined(separator: "\n"))
+            TemperatureReading(
+                title: L10n.string("Nozzle"),
+                current: status.nozzleTemperature,
+                target: status.targetNozzleTemperature,
+                specification: status.nozzleSpecification
+            )
         }
-    }
-
-    private func temperature(_ value: Double?) -> String {
-        guard let value else {
-            return "--"
-        }
-        return TemperatureText.string(value)
-    }
-
-    private func nozzleTemperature(_ value: Double?, target: Double?) -> NozzleTemperatureMetric {
-        NozzleTemperatureMetric(current: value, target: target)
     }
 }
 
@@ -311,39 +312,6 @@ private extension PrintSpeedMode {
         case .sport: return .orange
         case .ludicrous: return .pink
         }
-    }
-}
-
-private struct NozzleTemperatureMetric {
-    let current: Double?
-    let target: Double?
-
-    var currentText: String {
-        guard let current else {
-            return "--"
-        }
-        return TemperatureText.string(current)
-    }
-
-    var helpText: String {
-        var lines = [L10n.format("Current: %@", currentText)]
-        if let target, target > 0 {
-            lines.append(L10n.format("Target: %@", TemperatureText.string(target)))
-        }
-        return lines.joined(separator: "\n")
-    }
-
-    var color: Color {
-        guard let current, let target, target > 0 else {
-            return .primary
-        }
-        if current < target - 1 {
-            return .orange
-        }
-        if current > target + 1 {
-            return .cyan
-        }
-        return .primary
     }
 }
 
@@ -750,27 +718,52 @@ private struct CoverImageView: View {
     }
 }
 
-private struct MetricView: View {
-    let title: LocalizedStringKey
-    let value: String
-    var valueColor: Color = .primary
+private struct TemperatureReading: View {
+    let title: String
+    let current: Double?
+    let target: Double?
+    var specification: NozzleSpecification?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
+            Text(currentText)
+                .font(.system(.title3, design: .rounded, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(readingColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+
             Text(title)
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            Text(value)
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(valueColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
         }
-        .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .help(details.joined(separator: "\n"))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(details.joined(separator: ", "))
+    }
+
+    private var currentText: String {
+        current.map(TemperatureText.string) ?? "--"
+    }
+
+    private var details: [String] {
+        [
+            specification?.title,
+            L10n.format("Current: %@", currentText),
+            target.map { L10n.format("Target: %@", TemperatureText.string($0)) }
+        ].compactMap(\.self)
+    }
+
+    private var readingColor: Color {
+        guard let current else { return .secondary }
+        guard let target, target > 0 else { return .primary }
+        if current < target - 1 { return .orange }
+        if current > target + 1 { return .cyan }
+        return .primary
     }
 }
 
@@ -868,66 +861,6 @@ private struct FanStatusLine: View {
             return nil
         }
         return "\(L10n.string(name)) \(percent)%"
-    }
-}
-
-private struct DualNozzleMetricView: View {
-    let leftSpecification: NozzleSpecification?
-    let leftTemperature: NozzleTemperatureMetric
-    let rightSpecification: NozzleSpecification?
-    let rightTemperature: NozzleTemperatureMetric
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("Nozzle")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 3) {
-                Text(L10n.string("Left"))
-                    .foregroundStyle(.secondary)
-                Text(leftTemperature.currentText)
-                    .foregroundStyle(leftTemperature.color)
-                Text("/")
-                    .foregroundStyle(.secondary)
-                Text(L10n.string("Right"))
-                    .foregroundStyle(.secondary)
-                Text(rightTemperature.currentText)
-                    .foregroundStyle(rightTemperature.color)
-            }
-            .font(.callout.monospacedDigit())
-            .lineLimit(1)
-            .minimumScaleFactor(0.65)
-        }
-        .padding(.horizontal, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .help(helpText)
-    }
-
-    private var helpText: String {
-        [
-            L10n.format("Left: %@", helpValue(specification: leftSpecification, temperature: leftTemperature)),
-            targetLine("Left target: %@", leftTemperature.target),
-            L10n.format("Right: %@", helpValue(specification: rightSpecification, temperature: rightTemperature)),
-            targetLine("Right target: %@", rightTemperature.target)
-        ]
-        .compactMap(\.self)
-        .joined(separator: "\n")
-    }
-
-    private func helpValue(
-        specification: NozzleSpecification?,
-        temperature: NozzleTemperatureMetric
-    ) -> String {
-        [specification?.title, temperature.currentText].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    private func targetLine(_ key: String, _ target: Double?) -> String? {
-        guard let target, target > 0 else {
-            return nil
-        }
-        return L10n.format(key, TemperatureText.string(target))
     }
 }
 
