@@ -151,22 +151,29 @@ struct StatusSummaryView: View {
     }
 
     private var temperatureStrip: some View {
-        HStack(spacing: 0) {
-            nozzleMetric
-                .frame(minWidth: status.hasDualNozzleTemperatures ? 148 : 110)
-            Divider()
-                .accessibilityHidden(true)
-            MetricView(title: "Bed", value: temperature(status.bedTemperature))
-                .help(L10n.format("Target: %@", temperature(status.targetBedTemperature)))
-
-            if let chamberTemperature = status.chamberTemperature {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 0) {
+                nozzleMetric
+                    .frame(minWidth: status.hasDualNozzleTemperatures ? 148 : 110)
                 Divider()
                     .accessibilityHidden(true)
-                MetricView(title: "Chamber temperature", value: temperature(chamberTemperature))
-                    .help(L10n.format("Target: %@", temperature(status.targetChamberTemperature)))
+                MetricView(title: "Bed", value: temperature(status.bedTemperature))
+                    .help(L10n.format("Target: %@", temperature(status.targetBedTemperature)))
+
+                if let chamberTemperature = status.chamberTemperature {
+                    Divider()
+                        .accessibilityHidden(true)
+                    MetricView(title: "Chamber temperature", value: temperature(chamberTemperature))
+                        .help(L10n.format("Target: %@", temperature(status.targetChamberTemperature)))
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+
+            if status.fans.hasVisibleValue || status.airductMode != nil {
+                FanStatusLine(fans: status.fans, airductMode: status.airductMode)
+                    .padding(.horizontal, 8)
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 9)
         .overlay(alignment: .top) { Divider() }
         .overlay(alignment: .bottom) { Divider() }
@@ -198,27 +205,6 @@ struct StatusSummaryView: View {
 
     private func nozzleTemperature(_ value: Double?, target: Double?) -> NozzleTemperatureMetric {
         NozzleTemperatureMetric(current: value, target: target)
-    }
-}
-
-struct PrinterDetailsView: View {
-    let status: PrinterStatus
-
-    var body: some View {
-        if status.fans.hasVisibleValue || status.airductMode != nil || !status.amsUnits.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                if !status.amsUnits.isEmpty {
-                    AMSUnitsView(units: status.amsUnits)
-                }
-                if status.fans.hasVisibleValue || status.airductMode != nil {
-                    DisclosureGroup("Fan details") {
-                        FanMetricView(fans: status.fans, airductMode: status.airductMode)
-                            .padding(.top, 6)
-                    }
-                    .font(.caption)
-                }
-            }
-        }
     }
 }
 
@@ -361,7 +347,7 @@ private struct NozzleTemperatureMetric {
     }
 }
 
-private struct AMSUnitsView: View {
+struct AMSUnitsView: View {
     let units: [AMSUnitStatus]
 
     var body: some View {
@@ -764,10 +750,6 @@ private struct CoverImageView: View {
     }
 }
 
-private enum MetricCardLayout {
-    static let minimumContentHeight: CGFloat = 36
-}
-
 private struct MetricView: View {
     let title: LocalizedStringKey
     let value: String
@@ -789,31 +771,6 @@ private struct MetricView: View {
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-    }
-}
-
-private struct DynamicMetricView: View {
-    let title: String
-    let value: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.callout.monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-                .allowsTightening(true)
-        }
-        .frame(
-            maxWidth: .infinity,
-            minHeight: MetricCardLayout.minimumContentHeight,
-            alignment: .leading
-        )
-        .padding(10)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -859,13 +816,21 @@ private extension PrinterFanStatus {
     }
 }
 
-private struct FanMetricView: View {
+private struct FanStatusLine: View {
     let fans: PrinterFanStatus
     let airductMode: String?
 
     var body: some View {
-        DynamicMetricView(title: title, value: value)
-            .help(helpText)
+        HStack(spacing: 5) {
+            Image(systemName: "fan")
+                .accessibilityHidden(true)
+            Text(summary)
+                .monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .help(helpText)
     }
 
     private var title: String {
@@ -875,16 +840,15 @@ private struct FanMetricView: View {
         return AirductModeText.value(for: airductMode)
     }
 
-    private var value: String {
+    private var summary: String {
+        guard fans.hasVisibleValue else { return title }
         let activeFans = fanLines(showingZeroValues: false)
-        if activeFans.isEmpty {
-            return L10n.string("Off")
-        }
-        return activeFans.joined(separator: " / ")
+        let speed = activeFans.isEmpty ? L10n.string("Off") : activeFans.joined(separator: " / ")
+        return "\(title) · \(speed)"
     }
 
     private var helpText: String {
-        fanLines(showingZeroValues: true).joined(separator: "\n")
+        ([title] + fanLines(showingZeroValues: true)).joined(separator: "\n")
     }
 
     private func fanLines(showingZeroValues: Bool) -> [String] {

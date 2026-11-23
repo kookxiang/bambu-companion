@@ -41,8 +41,8 @@ struct MenuPanelView: View {
                             }
                             VideoPreviewView(url: appState.videoStreamURL)
                         }
-                        if appState.status.updatedAt != nil {
-                            PrinterDetailsView(status: appState.status)
+                        if appState.status.updatedAt != nil, !appState.status.amsUnits.isEmpty {
+                            AMSUnitsView(units: appState.status.amsUnits)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
