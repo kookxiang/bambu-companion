@@ -174,6 +174,7 @@ private struct TemperaturePanel: View {
             }
 
             if status.fans.hasVisibleValue || status.airductMode != nil {
+                Divider()
                 FanStatusLine(fans: status.fans, airductMode: status.airductMode)
             }
         }
@@ -814,15 +815,20 @@ private struct FanStatusLine: View {
     let airductMode: String?
 
     var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "fan")
-                .accessibilityHidden(true)
-            Text(summary)
-                .monospacedDigit()
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Label(title, systemImage: "fan")
                 .fixedSize(horizontal: false, vertical: true)
+            if fans.hasVisibleValue {
+                Spacer(minLength: 0)
+                Text(speedText)
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .font(.caption)
         .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
         .help(helpText)
     }
 
@@ -833,11 +839,9 @@ private struct FanStatusLine: View {
         return AirductModeText.value(for: airductMode)
     }
 
-    private var summary: String {
-        guard fans.hasVisibleValue else { return title }
+    private var speedText: String {
         let activeFans = fanLines(showingZeroValues: false)
-        let speed = activeFans.isEmpty ? L10n.string("Off") : activeFans.joined(separator: " / ")
-        return "\(title) · \(speed)"
+        return activeFans.isEmpty ? L10n.string("Off") : activeFans.joined(separator: " / ")
     }
 
     private var helpText: String {
