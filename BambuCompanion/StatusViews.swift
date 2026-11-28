@@ -15,6 +15,30 @@ private enum TemperatureText {
     }()
 }
 
+private struct PanelNumericText: View {
+    let text: String
+    let value: Double?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(_ text: String, value: Double? = nil) {
+        self.text = text
+        self.value = value
+    }
+
+    var body: some View {
+        Text(verbatim: text)
+            .monospacedDigit()
+            .contentTransition(reduceMotion ? .identity : numericTransition)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: text)
+    }
+
+    private var numericTransition: ContentTransition {
+        if let value { return .numericText(value: value) }
+        return .numericText()
+    }
+}
+
 struct StatusSummaryView: View {
     let status: PrinterStatus
     let coverImageState: CoverImageState
@@ -66,7 +90,7 @@ struct StatusSummaryView: View {
             }
 
             if status.activity.hasActiveJob, let remainingMinutes = status.remainingMinutes {
-                Text(timingSummary(remainingMinutes: remainingMinutes))
+                PanelNumericText(timingSummary(remainingMinutes: remainingMinutes))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -117,19 +141,18 @@ struct StatusSummaryView: View {
         if progress != nil || layer != nil {
             VStack(alignment: .trailing, spacing: 2) {
                 if let progress {
-                    Text("\(progress)%")
+                    PanelNumericText("\(progress)%", value: Double(progress))
                         .font(.system(.title3, design: .rounded, weight: .semibold))
                 }
 
                 if let layer {
-                    Text(layer)
+                    PanelNumericText(layer)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
             }
-            .monospacedDigit()
             .frame(minWidth: 58, alignment: .trailing)
         }
     }
@@ -162,8 +185,7 @@ private struct TemperaturePanel: View {
                 TemperatureReading(
                     title: L10n.string("Bed"),
                     current: status.bedTemperature,
-                    target: status.targetBedTemperature,
-                    alignment: status.chamberTemperature == nil ? .trailing : .center
+                    target: status.targetBedTemperature
                 )
 
                 if let chamberTemperature = status.chamberTemperature {
@@ -171,8 +193,7 @@ private struct TemperaturePanel: View {
                     TemperatureReading(
                         title: L10n.string("Chamber temperature"),
                         current: chamberTemperature,
-                        target: status.targetChamberTemperature,
-                        alignment: .trailing
+                        target: status.targetChamberTemperature
                     )
                 }
             }
@@ -202,8 +223,7 @@ private struct TemperaturePanel: View {
                 title: L10n.string("Right nozzle"),
                 current: status.rightNozzleTemperature,
                 target: status.targetRightNozzleTemperature,
-                specification: status.rightNozzleSpecification,
-                alignment: .center
+                specification: status.rightNozzleSpecification
             )
         } else {
             TemperatureReading(
@@ -450,21 +470,27 @@ private struct AMSUnitStatusLine: View {
             if unit.isDrying {
                 HStack(spacing: 4) {
                     Image(systemName: "timer")
-                    Text(DurationText.remainingMinutes(unit.dryingRemainingMinutes))
+                    PanelNumericText(
+                        DurationText.remainingMinutes(unit.dryingRemainingMinutes),
+                        value: unit.dryingRemainingMinutes.map(Double.init)
+                    )
                 }
             }
 
             if let temperature = unit.temperature {
                 HStack(spacing: 4) {
                     Image(systemName: "thermometer.medium")
-                    Text(TemperatureText.string(temperature))
+                    PanelNumericText(TemperatureText.string(temperature), value: temperature.rounded())
                 }
             }
 
             if let humidityText {
                 HStack(spacing: 4) {
                     Image(systemName: "humidity")
-                    Text(humidityText)
+                    PanelNumericText(
+                        humidityText,
+                        value: (unit.humidityPercent ?? unit.humidityIndex).map(Double.init)
+                    )
                 }
             }
         }
@@ -473,7 +499,6 @@ private struct AMSUnitStatusLine: View {
         .foregroundStyle(unit.isDrying ? .orange : .secondary)
         .lineLimit(1)
         .minimumScaleFactor(0.75)
-        .monospacedDigit()
     }
 
     private var humidityText: String? {
@@ -730,13 +755,11 @@ private struct TemperatureReading: View {
     let current: Double?
     let target: Double?
     var specification: NozzleSpecification?
-    var alignment: HorizontalAlignment = .leading
 
     var body: some View {
-        VStack(alignment: alignment, spacing: 3) {
-            Text(currentText)
+        VStack(spacing: 3) {
+            PanelNumericText(currentText, value: current?.rounded())
                 .font(.system(.title3, design: .rounded, weight: .semibold))
-                .monospacedDigit()
                 .foregroundStyle(readingColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -826,8 +849,7 @@ private struct FanStatusLine: View {
                 .fixedSize(horizontal: false, vertical: true)
             if fans.hasVisibleValue {
                 Spacer(minLength: 0)
-                Text(speedText)
-                    .monospacedDigit()
+                PanelNumericText(speedText)
                     .multilineTextAlignment(.trailing)
                     .fixedSize(horizontal: false, vertical: true)
             }
