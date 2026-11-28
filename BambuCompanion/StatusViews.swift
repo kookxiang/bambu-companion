@@ -156,19 +156,23 @@ private struct TemperaturePanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: 0) {
                 nozzleReadings
+                Spacer(minLength: 8)
                 TemperatureReading(
                     title: L10n.string("Bed"),
                     current: status.bedTemperature,
-                    target: status.targetBedTemperature
+                    target: status.targetBedTemperature,
+                    alignment: status.chamberTemperature == nil ? .trailing : .center
                 )
 
                 if let chamberTemperature = status.chamberTemperature {
+                    Spacer(minLength: 8)
                     TemperatureReading(
                         title: L10n.string("Chamber temperature"),
                         current: chamberTemperature,
-                        target: status.targetChamberTemperature
+                        target: status.targetChamberTemperature,
+                        alignment: .trailing
                     )
                 }
             }
@@ -193,11 +197,13 @@ private struct TemperaturePanel: View {
                 target: status.targetLeftNozzleTemperature,
                 specification: status.leftNozzleSpecification
             )
+            Spacer(minLength: 8)
             TemperatureReading(
                 title: L10n.string("Right nozzle"),
                 current: status.rightNozzleTemperature,
                 target: status.targetRightNozzleTemperature,
-                specification: status.rightNozzleSpecification
+                specification: status.rightNozzleSpecification,
+                alignment: .center
             )
         } else {
             TemperatureReading(
@@ -724,9 +730,10 @@ private struct TemperatureReading: View {
     let current: Double?
     let target: Double?
     var specification: NozzleSpecification?
+    var alignment: HorizontalAlignment = .leading
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: alignment, spacing: 3) {
             Text(currentText)
                 .font(.system(.title3, design: .rounded, weight: .semibold))
                 .monospacedDigit()
@@ -740,7 +747,6 @@ private struct TemperatureReading: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .help(details.joined(separator: "\n"))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
