@@ -541,6 +541,9 @@ private struct AMSSlotView: View {
             if slot.isActive {
                 RoundedRectangle(cornerRadius: 7)
                     .strokeBorder(Color.accentColor, lineWidth: 1.5)
+            } else if isNearBlackFilament {
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(.secondary.opacity(0.45), lineWidth: 1)
             }
         }
         .help(helpText)
@@ -558,7 +561,7 @@ private struct AMSSlotView: View {
                 if hasFilament, let percent = slot.remainingPercent {
                     GeometryReader { proxy in
                         Rectangle()
-                            .fill((filamentColor ?? .accentColor).opacity(colorScheme == .dark && isDarkFilament ? 0.52 : 0.25))
+                            .fill(remainingFillColor)
                             .frame(width: proxy.size.width * CGFloat(percent) / 100)
                     }
                 }
@@ -572,6 +575,20 @@ private struct AMSSlotView: View {
 
     private var isDarkFilament: Bool {
         slot.colorHex.map { Color.isDark(hexRGB: $0) } ?? false
+    }
+
+    private var isNearBlackFilament: Bool {
+        guard let hex = slot.colorHex, hex.count == 6, let rgb = UInt32(hex, radix: 16) else {
+            return false
+        }
+        return max(rgb >> 16, (rgb >> 8) & 0xFF, rgb & 0xFF) <= 0x30
+    }
+
+    private var remainingFillColor: Color {
+        if colorScheme == .dark && isNearBlackFilament {
+            return Color(.sRGB, white: 0.32, opacity: 1)
+        }
+        return (filamentColor ?? .accentColor).opacity(colorScheme == .dark && isDarkFilament ? 0.52 : 0.25)
     }
 
     private var hasFilament: Bool {
