@@ -48,6 +48,8 @@
 "Failed" = "失败";
 "Finished" = "已完成";
 "High chamber temperature" = "腔温偏高";
+"Show chamber temperature details" = "展开腔温提示详情";
+"Hide chamber temperature details" = "收起腔温提示详情";
 "Fan" = "风扇";
 "Exhaust" = "外排";
 "Heating" = "加热";

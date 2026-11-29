@@ -48,6 +48,8 @@
 "Failed" = "Failed";
 "Finished" = "Finished";
 "High chamber temperature" = "High chamber temperature";
+"Show chamber temperature details" = "Show chamber temperature details";
+"Hide chamber temperature details" = "Hide chamber temperature details";
 "Fan" = "Fan";
 "Exhaust" = "Exhaust";
 "Heating" = "Heating";

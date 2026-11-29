@@ -206,12 +206,7 @@ private struct TemperaturePanel: View {
                     FanStatusLine(fans: status.fans, airductMode: status.airductMode)
                 }
                 if !advisories.isEmpty {
-                    let details = advisories.map(\.title).joined(separator: "\n")
-                    Label("High chamber temperature", systemImage: "thermometer.high")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .help(details)
-                        .accessibilityHint(Text(verbatim: details))
+                    ChamberTemperatureAdvisoryRow(advisories: advisories)
                 }
             }
         }
@@ -868,6 +863,54 @@ private extension PrinterFanStatus {
     }
 }
 
+private struct FanRowLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.icon.frame(width: 16)
+            configuration.title
+        }
+    }
+}
+
+private struct ChamberTemperatureAdvisoryRow: View {
+    let advisories: [PrinterAlert]
+    @State private var showsDetails = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var detailsAction: LocalizedStringKey {
+        showsDetails ? "Hide chamber temperature details" : "Show chamber temperature details"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Label("High chamber temperature", systemImage: "thermometer.high")
+                    .labelStyle(FanRowLabelStyle())
+                Spacer(minLength: 4)
+                Button {
+                    showsDetails.toggle()
+                } label: {
+                    Image(systemName: showsDetails ? "info.circle.fill" : "info.circle")
+                        .imageScale(.large)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(detailsAction)
+                .help(Text(detailsAction))
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(colorScheme == .light ? Color(red: 0.62, green: 0.28, blue: 0) : .orange)
+
+            if showsDetails {
+                Text(verbatim: advisories.map(\.title).joined(separator: "\n"))
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 private struct FanStatusLine: View {
     let fans: PrinterFanStatus
     let airductMode: String?
@@ -875,6 +918,7 @@ private struct FanStatusLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Label(title, systemImage: "fan")
+                .labelStyle(FanRowLabelStyle())
                 .fixedSize(horizontal: false, vertical: true)
             if fans.hasVisibleValue {
                 Spacer(minLength: 0)
