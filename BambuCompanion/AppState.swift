@@ -226,8 +226,6 @@ struct PrintNotificationGate {
     private var lastEffectiveActivity: PrinterActivity?
     private var lastHMSAlert: PrinterAlert?
     private var printSessionIsActive = false
-    private var hasPrintSession = false
-    private var notifiedOncePerPrintHMSAlerts: Set<String> = []
 
     mutating func observe(status: PrinterStatus) -> [PrintNotificationEvent] {
         updatePrintSession(for: status.activity)
@@ -253,9 +251,7 @@ struct PrintNotificationGate {
                 return
             }
             printSessionIsActive = true
-            hasPrintSession = true
             lastHMSAlert = nil
-            notifiedOncePerPrintHMSAlerts.removeAll()
         case .idle, .cancelled, .finished, .failed:
             printSessionIsActive = false
         case .unknown:
@@ -287,14 +283,6 @@ struct PrintNotificationGate {
         guard lastHMSAlert != alert else {
             return nil
         }
-        guard alert.notificationRepeatPolicy == .oncePerPrint, hasPrintSession else {
-            return alert
-        }
-
-        let alertKey = alert.code ?? "\(alert.title)\n\(alert.detail ?? "")"
-        guard notifiedOncePerPrintHMSAlerts.insert(alertKey).inserted else {
-            return nil
-        }
         return alert
     }
 
@@ -302,8 +290,6 @@ struct PrintNotificationGate {
         lastEffectiveActivity = nil
         lastHMSAlert = nil
         printSessionIsActive = false
-        hasPrintSession = false
-        notifiedOncePerPrintHMSAlerts.removeAll()
     }
 }
 

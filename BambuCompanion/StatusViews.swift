@@ -198,9 +198,21 @@ private struct TemperaturePanel: View {
                 }
             }
 
-            if status.fans.hasVisibleValue || status.airductMode != nil {
+            let advisories = status.chamberTemperatureAdvisories
+            let showsFans = status.fans.hasVisibleValue || status.airductMode != nil
+            if showsFans || !advisories.isEmpty {
                 Divider()
-                FanStatusLine(fans: status.fans, airductMode: status.airductMode)
+                if showsFans {
+                    FanStatusLine(fans: status.fans, airductMode: status.airductMode)
+                }
+                if !advisories.isEmpty {
+                    let details = advisories.map(\.title).joined(separator: "\n")
+                    Label("High chamber temperature", systemImage: "thermometer.high")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .help(details)
+                        .accessibilityHint(Text(verbatim: details))
+                }
             }
         }
         .padding(.horizontal, 10)

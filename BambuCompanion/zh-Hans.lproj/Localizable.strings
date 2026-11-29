@@ -47,6 +47,7 @@
 "Estimated remaining weight: %@ g" = "预计剩余重量：%@ g";
 "Failed" = "失败";
 "Finished" = "已完成";
+"High chamber temperature" = "腔温偏高";
 "Fan" = "风扇";
 "Exhaust" = "外排";
 "Heating" = "加热";

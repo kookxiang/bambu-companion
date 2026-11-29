@@ -64,9 +64,12 @@ enum MQTTReportParser {
         status.chamberTemperature = chamberTemperatures.current
         status.targetChamberTemperature = chamberTemperatures.target
         status.cameraStreamURL = cameraStreamURL(from: print)
-        status.alert = alert(from: print)
-        if containsAlertUpdate(print) {
-            status.alertUpdate = .set(status.alert)
+        if let printError = intValue(print["print_error"]) {
+            status.printError = printError == 0 ? nil : printErrorAlert(from: printError)
+            status.printErrorUpdate = .set(status.printError)
+        }
+        if let hms = print["hms"] as? [[String: Any]] {
+            status.hmsAlerts = hms.compactMap(hmsAlert(from:))
         }
         status.airductMode = airductMode(from: print)
         status.fans = fanStatus(from: print)
@@ -312,20 +315,6 @@ enum MQTTReportParser {
         return normalizedMaterial(stringValue(print["airduct_mode"]))
     }
 
-    private static func alert(from print: [String: Any]) -> PrinterAlert? {
-        if let printError = intValue(print["print_error"]), printError != 0 {
-            return printErrorAlert(from: printError)
-        }
-        if let hms = print["hms"] as? [[String: Any]], !hms.isEmpty {
-            return hms.compactMap(hmsAlert(from:)).first
-        }
-        return nil
-    }
-
-    private static func containsAlertUpdate(_ print: [String: Any]) -> Bool {
-        intValue(print["print_error"]) != nil || print["hms"] is [[String: Any]]
-    }
-
     private static func printErrorAlert(from printError: Int) -> PrinterAlert {
         let rawCode = rawErrorCode(printError)
         let errorCode = formattedErrorCode(rawCode)
@@ -352,8 +341,7 @@ enum MQTTReportParser {
             title: errorText,
             wikiURL: knownHMSWikiURL[hmsCode],
             source: .hms,
-            code: hmsCode,
-            notificationRepeatPolicy: oncePerPrintHMSCodes.contains(hmsCode) ? .oncePerPrint : .everyOccurrence
+            code: hmsCode
         )
     }
 
@@ -373,14 +361,6 @@ enum MQTTReportParser {
 
     private static let knownHMSWikiURL = [
         "HMS_1800_9700_0003_0001": URL(string: "https://wiki.bambulab.com/en/h2d/troubleshooting/hmscode/0700_9700_0003_0001")!
-    ]
-
-    // These advisories describe temporary high chamber temperature conditions
-    // that the printer is already mitigating. Keep active UI state live, but
-    // avoid repeatedly interrupting the user during the same print.
-    private static let oncePerPrintHMSCodes: Set<String> = [
-        "HMS_0300_0100_0003_000F", // Heatbed cooling is slow because the chamber is warm.
-        "HMS_0300_A700_0003_0001"  // Exhaust fan was automatically increased.
     ]
 
     private static func cameraStreamURL(from print: [String: Any]) -> String? {

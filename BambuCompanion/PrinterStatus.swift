@@ -233,7 +233,9 @@ struct PrinterStatus: Equatable {
     var chamberTemperature: Double?
     var targetChamberTemperature: Double?
     var cameraStreamURL: String?
-    var alert: PrinterAlert?
+    var printError: PrinterAlert?
+    // A missing HMS list is an incremental update. An empty list clears active HMS messages.
+    var hmsAlerts: [PrinterAlert]?
     var airductMode: String?
     var fans = PrinterFanStatus()
     var amsUnits: [AMSUnitStatus] = []
@@ -242,8 +244,16 @@ struct PrinterStatus: Equatable {
     var hasDualNozzleTemperatures: Bool {
         leftNozzleTemperature != nil && rightNozzleTemperature != nil
     }
-    var alertUpdate: PrinterAlertUpdate = .unchanged
+    var printErrorUpdate: PrinterAlertUpdate = .unchanged
     var currentStageUpdate: PrinterStageUpdate = .unchanged
+
+    var alert: PrinterAlert? {
+        printError ?? hmsAlerts?.first { !$0.isChamberTemperatureAdvisory }
+    }
+
+    var chamberTemperatureAdvisories: [PrinterAlert] {
+        hmsAlerts?.filter(\.isChamberTemperatureAdvisory) ?? []
+    }
 
     var primaryTitle: String {
         if activity == .printing, let currentStage {
@@ -351,12 +361,11 @@ struct PrinterStatus: Equatable {
         merged.chamberTemperature = update.chamberTemperature ?? chamberTemperature
         merged.targetChamberTemperature = update.targetChamberTemperature ?? targetChamberTemperature
         merged.cameraStreamURL = update.cameraStreamURL ?? cameraStreamURL
-        switch update.alertUpdate {
-        case .unchanged:
-            break
-        case .set(let alert):
-            merged.alert = alert
+        if case .set(let printError) = update.printErrorUpdate {
+            merged.printError = printError
         }
+        merged.printErrorUpdate = .unchanged
+        merged.hmsAlerts = update.hmsAlerts ?? hmsAlerts
         merged.airductMode = update.airductMode ?? airductMode
         if update.fans.hasAnyValue {
             merged.fans = update.fans
@@ -383,9 +392,7 @@ struct PrinterStatus: Equatable {
         currentLayer = nil
         totalLayers = nil
         currentStage = nil
-        if alert?.source == .printer {
-            alert = nil
-        }
+        printError = nil
     }
 }
 
@@ -409,17 +416,21 @@ struct PrinterAlert: Equatable {
     var wikiURL: URL?
     var source: PrinterAlertSource = .printer
     var code: String?
-    var notificationRepeatPolicy: PrinterAlertNotificationRepeatPolicy = .everyOccurrence
+
+    var isChamberTemperatureAdvisory: Bool {
+        switch code {
+        case "HMS_0300_A700_0003_0001", // Exhaust fan speed increased automatically.
+             "HMS_0300_0100_0003_000F": // Heatbed cooling is slow in the warm chamber.
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 enum PrinterAlertSource: Equatable {
     case printer
     case hms
-}
-
-enum PrinterAlertNotificationRepeatPolicy: Equatable {
-    case everyOccurrence
-    case oncePerPrint
 }
 
 enum PrinterAlertUpdate: Equatable {

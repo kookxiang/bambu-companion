@@ -47,6 +47,7 @@
 "Estimated remaining weight: %@ g" = "Estimated remaining weight: %@ g";
 "Failed" = "Failed";
 "Finished" = "Finished";
+"High chamber temperature" = "High chamber temperature";
 "Fan" = "Fan";
 "Exhaust" = "Exhaust";
 "Heating" = "Heating";
